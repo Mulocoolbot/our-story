@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+:root {
+  --color-gallery-stone: #f4f2ee;
+  --color-charcoal-ink: #1a1a1a;
+  --color-muted-brass: #a68a64;
+  --color-stone-border: rgba(26, 26, 26, 0.14);
+  --color-ink-muted: rgba(26, 26, 26, 0.64);
+}
+
+@theme inline {
+  --color-gallery-stone: var(--color-gallery-stone);
+  --color-charcoal-ink: var(--color-charcoal-ink);
+  --color-muted-brass: var(--color-muted-brass);
+  --color-stone-border: var(--color-stone-border);
+  --color-ink-muted: var(--color-ink-muted);
+
+  --font-serif: var(--font-instrument-serif), var(--font-playfair-display), Georgia, serif;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body {
+  background-color: var(--color-gallery-stone);
+  color: var(--color-charcoal-ink);
+  font-family: var(--font-sans);
+  scroll-behavior: auto;
+}
+
+::selection {
+  background-color: var(--color-muted-brass);
+  color: var(--color-gallery-stone);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-muted-brass);
+  outline-offset: 2px;
+}
