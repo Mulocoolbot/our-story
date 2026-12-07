@@ -3,11 +3,38 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { AdaptiveDpr, Preload } from '@react-three/drei';
-import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
+import {
+  Bloom,
+  EffectComposer,
+  Noise,
+  Vignette,
+} from '@react-three/postprocessing';
+import * as THREE from 'three';
+import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
 import { CameraRig } from './CameraRig';
 import { Lighting } from './Lighting';
+import { DynamicGalleryWing } from './rooms/DynamicGalleryWing';
 import { RoomEntryFoyer } from './rooms/RoomEntryFoyer';
-import { RoomSampleGallery } from './rooms/RoomSampleGallery';
+
+function disposeSceneResources(scene: THREE.Scene) {
+  scene.traverse((object) => {
+    if (
+      object instanceof THREE.Mesh ||
+      object instanceof THREE.Points ||
+      object instanceof THREE.Line
+    ) {
+      object.geometry?.dispose();
+      const material = object.material;
+      if (Array.isArray(material)) {
+        for (const item of material) {
+          item.dispose();
+        }
+      } else if (material) {
+        material.dispose();
+      }
+    }
+  });
+}
 
 export function MuseumCanvas() {
   const [contextLost, setContextLost] = useState(false);
@@ -21,7 +48,13 @@ export function MuseumCanvas() {
   }, []);
 
   const handleCreated = useCallback(
-    ({ gl }: { gl: { domElement: HTMLCanvasElement; dispose: () => void } }) => {
+    ({
+      gl,
+      scene,
+    }: {
+      gl: THREE.WebGLRenderer;
+      scene: THREE.Scene;
+    }) => {
       const canvas = gl.domElement;
 
       const onLost = (event: Event) => {
@@ -39,6 +72,8 @@ export function MuseumCanvas() {
       cleanupRef.current = () => {
         canvas.removeEventListener('webglcontextlost', onLost);
         canvas.removeEventListener('webglcontextrestored', onRestored);
+        disposeSceneResources(scene);
+        gl.renderLists.dispose();
         gl.dispose();
       };
     },
@@ -49,7 +84,7 @@ export function MuseumCanvas() {
     return (
       <div
         role="alert"
-        className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-gallery-stone px-6 text-center text-charcoal-ink"
+        className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#11100F] px-6 text-center text-[#F4F2EE]"
       >
         <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-brass">
           WebGL Context Interrupted
@@ -57,13 +92,13 @@ export function MuseumCanvas() {
         <h2 className="mt-3 font-serif text-3xl tracking-tight">
           Koneksi grafis 3D terputus sementara
         </h2>
-        <p className="mt-2 max-w-[46ch] text-sm leading-relaxed text-ink-muted">
+        <p className="mt-2 max-w-[46ch] text-sm leading-relaxed text-[#F4F2EE]/70">
           Muat ulang halaman untuk memulihkan sesi rendering galeri.
         </p>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="mt-6 min-h-[44px] border border-charcoal-ink px-6 py-2.5 font-mono text-xs uppercase tracking-[0.18em] transition-all duration-150 hover:bg-charcoal-ink hover:text-gallery-stone active:scale-[0.98]"
+          className="mt-6 min-h-[44px] border border-[#A68A64] px-6 py-2.5 font-mono text-xs uppercase tracking-[0.18em] text-[#F4F2EE] transition-all duration-150 hover:bg-[#A68A64] hover:text-[#11100F] active:scale-[0.98]"
         >
           Muat Ulang Galeri
         </button>
@@ -72,34 +107,55 @@ export function MuseumCanvas() {
   }
 
   return (
-    <div className="fixed inset-0 z-0 h-screen w-screen bg-gallery-stone">
+    <div className="fixed inset-0 z-0 h-screen w-screen bg-[#0E0D0C]">
       <Canvas
         shadows="percentage"
         dpr={[1, 1.5]}
-        camera={{ fov: 45, near: 0.1, far: 100, position: [0, 1.68, 3.8] }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
+        camera={{ fov: 45, near: 0.1, far: 100, position: [0, 1.72, -1.4] }}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
         onCreated={handleCreated}
       >
-        <color attach="background" args={['#F4F2EE']} />
-        <fog attach="fog" args={['#F4F2EE', 13, 36]} />
-
         <AdaptiveDpr pixelated />
         <Lighting />
         <CameraRig />
 
         <Suspense fallback={null}>
-          <RoomEntryFoyer />
-          <RoomSampleGallery />
+          {MUSEUM_LAYOUT.rooms.map((room, idx) => {
+            const nextCorridor = MUSEUM_LAYOUT.corridors[idx];
+            if (room.type === 'foyer') {
+              return (
+                <RoomEntryFoyer
+                  key={room.id}
+                  room={room}
+                  nextCorridor={nextCorridor}
+                />
+              );
+            }
+            return (
+              <DynamicGalleryWing
+                key={room.id}
+                room={room}
+                nextCorridor={nextCorridor}
+                wishlistPortal={MUSEUM_LAYOUT.wishlistPortal}
+              />
+            );
+          })}
         </Suspense>
 
         <EffectComposer multisampling={0}>
           <Bloom
             mipmapBlur
-            luminanceThreshold={1.15}
-            luminanceSmoothing={0.25}
-            intensity={0.35}
+            luminanceThreshold={0.88}
+            intensity={0.42}
+            radius={0.6}
           />
-          <Vignette eskil={false} offset={0.28} darkness={0.32} />
+          <Vignette eskil={false} offset={0.22} darkness={0.62} />
+          <Noise opacity={0.032} />
         </EffectComposer>
 
         <Preload all />

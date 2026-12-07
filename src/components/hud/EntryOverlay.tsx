@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
+import { ALL_EXHIBITS, ROOMS_CONFIG } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -12,6 +13,9 @@ export function EntryOverlay() {
 
   if (hasEntered) return null;
 
+  const roomCount = String(ROOMS_CONFIG.length).padStart(2, '0');
+  const slotCount = String(ALL_EXHIBITS.length).padStart(2, '0');
+
   const handleEnter = () => {
     const ready = audioManager.unlockAndStart();
     setAudioReady(ready);
@@ -21,47 +25,54 @@ export function EntryOverlay() {
   return (
     <section
       aria-label="Exhibition Entrance"
-      className="fixed inset-0 z-30 flex flex-col justify-between bg-gallery-stone/95 px-6 py-8 text-charcoal-ink md:px-12 md:py-10"
+      className="fixed inset-0 z-30 flex flex-col justify-between bg-[#11100F] px-6 py-8 text-[#F4F2EE] md:px-12 md:py-10"
     >
-      <header className="flex items-center justify-between border-b border-stone-border pb-4">
-        <span className="font-mono text-xs uppercase tracking-[0.2em]">
-          Our Story / Archive 00
+      <header className="flex items-center justify-between border-b border-[#A68A64]/25 pb-4">
+        <span className="font-mono text-xs uppercase tracking-[0.2em] text-[#F4F2EE]/85">
+          OUR STORY / ARCHIVE 00
         </span>
         <Link
           href="/wishlist"
-          className="min-h-[44px] inline-flex items-center font-mono text-xs uppercase tracking-[0.18em] text-ink-muted transition-colors duration-150 hover:text-charcoal-ink"
+          className="min-h-[44px] inline-flex items-center font-mono text-xs uppercase tracking-[0.18em] text-[#A68A64] transition-colors duration-150 hover:text-[#F4F2EE]"
         >
-          Wishlist Archive
+          WISHLIST ARCHIVE
         </Link>
       </header>
 
       <div className="mx-auto max-w-[60ch] text-center">
-        <p className="font-mono text-xs uppercase tracking-[0.24em] text-muted-brass">
-          Permanent Virtual Exhibition
+        <p className="font-mono text-xs uppercase tracking-[0.26em] text-[#A68A64]">
+          PERMANENT VIRTUAL EXHIBITION
         </p>
-        <h1 className="mt-4 font-serif text-5xl tracking-tight text-balance md:text-7xl">
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-5 h-px w-16 bg-[#A68A64]/60"
+        />
+        <h1 className="mt-6 font-serif text-5xl tracking-tight text-[#F4F2EE] text-balance md:text-7xl">
           Our Story
         </h1>
-        <p className="mx-auto mt-5 max-w-[52ch] text-base leading-relaxed text-ink-muted">
-          Sebuah ruang galeri sunyi untuk menyimpan jejak perjalanan, fragmen
-          waktu, dan rencana masa depan dalam arsitektur museum editorial.
+        <p className="mx-auto mt-5 max-w-[52ch] text-base leading-relaxed text-[#F4F2EE]/72">
+          Sebuah ruang galeri malam yang sunyi untuk menyimpan jejak perjalanan,
+          fragmen waktu, dan rencana masa depan dalam arsitektur museum
+          editorial.
         </p>
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
           <button
             type="button"
             onClick={handleEnter}
-            className="min-h-[44px] inline-flex items-center gap-3 border border-charcoal-ink bg-charcoal-ink px-7 py-3 font-mono text-xs uppercase tracking-[0.2em] text-gallery-stone transition-all duration-150 hover:bg-muted-brass hover:border-muted-brass active:scale-[0.98]"
+            className="min-h-[44px] inline-flex items-center gap-3 border border-[#A68A64] bg-[#F4F2EE] px-7 py-3 font-mono text-xs uppercase tracking-[0.2em] text-[#11100F] transition-all duration-150 hover:border-[#A68A64] hover:bg-[#A68A64] hover:text-[#11100F] active:scale-[0.98]"
           >
-            <span>Enter Exhibition</span>
+            <span>ENTER EXHIBITION</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <footer className="flex flex-col items-center justify-between gap-2 border-t border-stone-border pt-4 font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted sm:flex-row">
-        <span>Scroll to Navigate Chambers</span>
-        <span className="tabular-nums">02 Chambers / 03 Slots</span>
+      <footer className="flex flex-col items-center justify-between gap-2 border-t border-[#A68A64]/25 pt-4 font-mono text-[11px] uppercase tracking-[0.16em] text-[#F4F2EE]/65 sm:flex-row">
+        <span>SCROLL TO NAVIGATE CHAMBERS</span>
+        <span className="text-[#A68A64] tabular-nums">
+          {roomCount} CHAMBERS / {slotCount} SLOTS
+        </span>
       </footer>
     </section>
   );

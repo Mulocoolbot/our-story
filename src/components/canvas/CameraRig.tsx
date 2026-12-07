@@ -9,9 +9,11 @@ import { useMuseumStore } from '@/store/useMuseumStore';
 export function CameraRig() {
   const { camera } = useThree();
 
-  const targetPosition = useRef(new THREE.Vector3(0, 1.68, 3.8));
-  const targetLookAt = useRef(new THREE.Vector3(0, 1.85, -4.8));
-  const currentLookAt = useRef(new THREE.Vector3(0, 1.85, -4.8));
+  const targetPosition = useRef(new THREE.Vector3(0, 1.72, -1.4));
+  const targetLookAt = useRef(new THREE.Vector3(0, 2.55, -9.77));
+  const currentLookAt = useRef(new THREE.Vector3(0, 2.55, -9.77));
+  const wasInspecting = useRef(false);
+  const returnBlendRemaining = useRef(0);
 
   useEffect(() => {
     sampleCameraPose(0, targetPosition.current, targetLookAt.current);
@@ -21,6 +23,7 @@ export function CameraRig() {
   }, [camera]);
 
   useFrame((_state, delta) => {
+    const safeDelta = Math.min(delta, 0.25);
     const { scrollProgress, inspectedExhibitId } = useMuseumStore.getState();
 
     const isInspecting =
@@ -31,12 +34,31 @@ export function CameraRig() {
         targetLookAt.current
       );
 
+    if (wasInspecting.current && !isInspecting) {
+      returnBlendRemaining.current = 0.75;
+    }
+    wasInspecting.current = isInspecting;
+
     if (!isInspecting) {
-      sampleCameraPose(scrollProgress, targetPosition.current, targetLookAt.current);
+      sampleCameraPose(
+        scrollProgress,
+        targetPosition.current,
+        targetLookAt.current
+      );
+      if (returnBlendRemaining.current > 0) {
+        returnBlendRemaining.current = Math.max(
+          0,
+          returnBlendRemaining.current - safeDelta
+        );
+      }
     }
 
-    const dampingRate = isInspecting ? 4.4 : 4.8;
-    const damping = 1 - Math.exp(-dampingRate * Math.min(delta, 0.25));
+    const dampingRate = isInspecting
+      ? 4.5
+      : returnBlendRemaining.current > 0
+        ? 4.2
+        : 5.2;
+    const damping = 1 - Math.exp(-dampingRate * safeDelta);
     camera.position.lerp(targetPosition.current, damping);
     currentLookAt.current.lerp(targetLookAt.current, damping);
     camera.lookAt(currentLookAt.current);

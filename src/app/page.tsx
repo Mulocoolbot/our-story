@@ -15,8 +15,8 @@ const MuseumCanvas = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="fixed inset-0 z-0 flex items-center justify-center bg-gallery-stone">
-        <span className="font-mono text-xs uppercase tracking-[0.22em] text-ink-muted">
+      <div className="fixed inset-0 z-0 flex items-center justify-center bg-[#0E0D0C]">
+        <span className="font-mono text-xs uppercase tracking-[0.22em] text-[#F4F2EE]/70">
           Preparing Exhibition Space
         </span>
       </div>
@@ -63,6 +63,7 @@ export default function HomePage() {
     lenisRef.current = lenis;
 
     lenis.on('scroll', ({ progress }: { progress: number }) => {
+      if (useMuseumStore.getState().inspectedExhibitId !== null) return;
       setScrollProgress(progress);
     });
 
@@ -133,7 +134,7 @@ export default function HomePage() {
   );
 
   return (
-    <main className="relative min-h-screen bg-gallery-stone text-charcoal-ink">
+    <main className="relative min-h-screen bg-[#0E0D0C] text-[#F4F2EE]">
       <MuseumCanvas />
       <EntryOverlay />
       <MuseumHUD onNavigateToProgress={handleNavigateToProgress} />

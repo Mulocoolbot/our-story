@@ -1,0 +1,392 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { Text } from '@react-three/drei';
+import * as THREE from 'three';
+import { ExhibitItem } from '@/data/rooms.config';
+import { ComputedExhibit } from '@/lib/roomLayout';
+import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
+
+export interface ExhibitFrameProps {
+  exhibit: ExhibitItem;
+  layout: ComputedExhibit;
+  isInspected: boolean;
+  onSelect: (id: string) => void;
+  brassMaterial: THREE.MeshStandardMaterial;
+  brassHoverMaterial: THREE.MeshStandardMaterial;
+  matBoardMaterial: THREE.MeshStandardMaterial;
+}
+
+const NOOP_RAYCAST = () => null;
+const VIDEO_PAUSE_DISTANCE_SQ = 14 * 14;
+
+export function ExhibitFrame({
+  exhibit,
+  layout,
+  isInspected,
+  onSelect,
+  brassMaterial,
+  brassHoverMaterial,
+  matBoardMaterial,
+}: ExhibitFrameProps) {
+  const [hovered, setHovered] = useState(false);
+  const [loadedImage, setLoadedImage] = useState<{
+    src: string;
+    texture: THREE.Texture;
+  } | null>(null);
+  const [loadedVideo, setLoadedVideo] = useState<{
+    src: string;
+    texture: THREE.VideoTexture;
+  } | null>(null);
+  const videoElementRef = useRef<HTMLVideoElement | null>(null);
+  const groupPosRef = useRef(new THREE.Vector3(...layout.position));
+
+  useEffect(() => {
+    groupPosRef.current.set(...layout.position);
+  }, [layout.position]);
+
+  const { width: frameW, height: frameH } = layout.dimensions;
+  const active = isInspected || hovered;
+  const matInset = 0.09;
+  const innerW = Math.max(0.4, frameW - matInset * 2);
+  const innerH = Math.max(0.4, frameH - matInset * 2);
+
+  const imageSrc =
+    exhibit.mediaType === 'image' ? exhibit.src : exhibit.posterUrl;
+  const videoSrc = exhibit.mediaType === 'video' ? exhibit.src : undefined;
+
+  useEffect(() => {
+    document.body.style.cursor = hovered ? 'pointer' : 'auto';
+    return () => {
+      document.body.style.cursor = 'auto';
+    };
+  }, [hovered]);
+
+  useEffect(() => {
+    if (!imageSrc) return;
+
+    let cancelled = false;
+    let loadedTexture: THREE.Texture | null = null;
+    const loader = new THREE.TextureLoader();
+
+    loader.load(
+      imageSrc,
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.needsUpdate = true;
+        loadedTexture = tex;
+        setLoadedImage({ src: imageSrc, texture: tex });
+      },
+      undefined,
+      () => {
+        if (!cancelled) {
+          setLoadedImage(null);
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      if (loadedTexture) {
+        loadedTexture.dispose();
+      }
+    };
+  }, [imageSrc]);
+
+  useEffect(() => {
+    if (!videoSrc) {
+      videoElementRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const video = document.createElement('video');
+    video.src = videoSrc;
+    video.muted = true;
+    video.playsInline = true;
+    video.loop = true;
+    video.crossOrigin = 'anonymous';
+    video.preload = 'metadata';
+
+    const tex = new THREE.VideoTexture(video);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+
+    videoElementRef.current = video;
+
+    const handleLoadedData = () => {
+      if (!cancelled) {
+        setLoadedVideo({ src: videoSrc, texture: tex });
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden && !video.paused) {
+        video.pause();
+      }
+    };
+
+    video.addEventListener('loadeddata', handleLoadedData);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      video.removeEventListener('loadeddata', handleLoadedData);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      videoElementRef.current = null;
+      tex.dispose();
+    };
+  }, [videoSrc]);
+
+  useFrame((state) => {
+    const video = videoElementRef.current;
+    if (!video) return;
+
+    const cam = state.camera.position;
+    const target = groupPosRef.current;
+    const dx = cam.x - target.x;
+    const dy = cam.y - target.y;
+    const dz = cam.z - target.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+
+    const shouldPlay =
+      !document.hidden &&
+      (distSq <= VIDEO_PAUSE_DISTANCE_SQ || isInspected);
+
+    if (shouldPlay && video.paused) {
+      void video.play().catch(() => {
+        // Ignore autoplay rejection before user gesture; frame retains poster/fallback.
+      });
+    } else if (!shouldPlay && !video.paused) {
+      video.pause();
+    }
+  });
+
+  const imageTexture =
+    imageSrc && loadedImage?.src === imageSrc ? loadedImage.texture : null;
+  const videoTexture =
+    videoSrc && loadedVideo?.src === videoSrc ? loadedVideo.texture : null;
+
+  const activeMediaTexture =
+    exhibit.mediaType === 'video' ? videoTexture ?? imageTexture : imageTexture;
+
+  const placeholderCanvasMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: hovered ? '#1C1A17' : '#141311',
+        roughness: 0.88,
+        metalness: 0.04,
+      }),
+    [hovered]
+  );
+
+  const mediaMaterial = useMemo(
+    () =>
+      activeMediaTexture
+        ? new THREE.MeshStandardMaterial({
+            map: activeMediaTexture,
+            roughness: 0.55,
+            metalness: 0.02,
+          })
+        : null,
+    [activeMediaTexture]
+  );
+
+  const fixtureHousingMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#171614',
+        roughness: 0.55,
+        metalness: 0.6,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      placeholderCanvasMaterial.dispose();
+    };
+  }, [placeholderCanvasMaterial]);
+
+  useEffect(() => {
+    return () => {
+      mediaMaterial?.dispose();
+    };
+  }, [mediaMaterial]);
+
+  useEffect(() => {
+    return () => {
+      fixtureHousingMaterial.dispose();
+    };
+  }, [fixtureHousingMaterial]);
+
+  const currentBrassMaterial = active ? brassHoverMaterial : brassMaterial;
+  const statusLabel =
+    exhibit.mediaType === 'video'
+      ? 'VIDEO ARCHIVE — AWAITING FOOTAGE'
+      : 'IMAGE ARCHIVE — AWAITING MEMORY';
+
+  return (
+    <group
+      name={exhibit.id}
+      position={layout.position}
+      rotation={layout.rotation}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(exhibit.id);
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        setHovered(true);
+      }}
+      onPointerOut={() => setHovered(false)}
+    >
+      {/* Brushed Muted Brass Outer Frame */}
+      <mesh castShadow receiveShadow material={currentBrassMaterial}>
+        <boxGeometry args={[frameW + 0.16, frameH + 0.16, 0.07]} />
+      </mesh>
+
+      {/* Thin Passe-Partout / Mat Board (#EAE6DF) */}
+      <mesh position={[0, 0, 0.037]} material={matBoardMaterial}>
+        <planeGeometry args={[frameW + 0.02, frameH + 0.02]} />
+      </mesh>
+
+      {/* Inner Canvas / Media Surface */}
+      {mediaMaterial ? (
+        <mesh position={[0, 0, 0.041]} material={mediaMaterial}>
+          <planeGeometry args={[innerW, innerH]} />
+        </mesh>
+      ) : (
+        <group position={[0, 0, 0.041]}>
+          <mesh material={placeholderCanvasMaterial}>
+            <planeGeometry args={[innerW, innerH]} />
+          </mesh>
+
+          {/* Editorial Hairline Border Inside Canvas */}
+          <mesh
+            position={[0, innerH * 0.42, 0.003]}
+            material={currentBrassMaterial}
+          >
+            <boxGeometry args={[innerW * 0.72, 0.006, 0.002]} />
+          </mesh>
+          <mesh
+            position={[0, -innerH * 0.42, 0.003]}
+            material={currentBrassMaterial}
+          >
+            <boxGeometry args={[innerW * 0.72, 0.006, 0.002]} />
+          </mesh>
+
+          {/* Minimalist Wireframe Play Silhouette for Video Slots */}
+          {exhibit.mediaType === 'video' && (
+            <group position={[0, 0.24, 0.004]}>
+              <mesh
+                position={[-0.08, 0, 0]}
+                material={currentBrassMaterial}
+              >
+                <boxGeometry args={[0.01, 0.18, 0.002]} />
+              </mesh>
+              <mesh
+                position={[0, 0.045, 0]}
+                rotation={[0, 0, -Math.PI / 6]}
+                material={currentBrassMaterial}
+              >
+                <boxGeometry args={[0.18, 0.01, 0.002]} />
+              </mesh>
+              <mesh
+                position={[0, -0.045, 0]}
+                rotation={[0, 0, Math.PI / 6]}
+                material={currentBrassMaterial}
+              >
+                <boxGeometry args={[0.18, 0.01, 0.002]} />
+              </mesh>
+            </group>
+          )}
+
+          <Text
+            raycast={NOOP_RAYCAST}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, exhibit.mediaType === 'video' ? 0.04 : 0.14, 0.005]}
+            fontSize={0.056}
+            color="#A68A64"
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.16}
+          >
+            {`${exhibit.code} / ${exhibit.aspectRatio}`}
+          </Text>
+
+          <Text
+            raycast={NOOP_RAYCAST}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, -0.09, 0.005]}
+            fontSize={0.07}
+            color="#F4F2EE"
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.08}
+            maxWidth={innerW - 0.24}
+            textAlign="center"
+          >
+            {exhibit.title}
+          </Text>
+
+          <Text
+            raycast={NOOP_RAYCAST}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, -0.28, 0.005]}
+            fontSize={0.04}
+            color="#8F877B"
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.12}
+            maxWidth={innerW - 0.2}
+            textAlign="center"
+          >
+            {statusLabel}
+          </Text>
+        </group>
+      )}
+
+      {/* Ceiling Track Lamp Head & Volumetric Spotlight Cone */}
+      <group position={[0, 3.15, 0.95]} rotation={[0.32, 0, 0]}>
+        <mesh material={fixtureHousingMaterial}>
+          <cylinderGeometry args={[0.055, 0.075, 0.2, 16]} />
+        </mesh>
+        <mesh position={[0, -0.1, 0]} material={currentBrassMaterial}>
+          <cylinderGeometry args={[0.068, 0.068, 0.02, 16]} />
+        </mesh>
+      </group>
+
+      <VolumetricLightShaft
+        variant="spotlight"
+        position={[0, 1.48, 0.48]}
+        rotation={[0.3, 0, 0]}
+        topRadius={0.15}
+        bottomRadius={Math.max(0.95, frameW * 0.56)}
+        height={3.35}
+        opacity={active ? 0.135 : 0.085}
+      />
+
+      {/* Focused Warm Gallery Accent Light (Active Hover / Inspect Only) */}
+      {active && (
+        <pointLight
+          position={[0, 1.55, 0.95]}
+          intensity={2.4}
+          distance={4.8}
+          decay={2}
+          color="#FFE6BD"
+        />
+      )}
+    </group>
+  );
+}

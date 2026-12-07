@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 interface ErrorCollectors {
   consoleErrors: string[];
+  shaderErrors: string[];
   pageErrors: string[];
   failedResponses: string[];
 }
@@ -9,13 +10,18 @@ interface ErrorCollectors {
 function attachErrorCollectors(page: Page): ErrorCollectors {
   const collectors: ErrorCollectors = {
     consoleErrors: [],
+    shaderErrors: [],
     pageErrors: [],
     failedResponses: [],
   };
 
   page.on('console', (msg) => {
+    const text = msg.text();
+    if (/Shader Error|THREE\.WebGLProgram/i.test(text)) {
+      collectors.shaderErrors.push(`[${msg.type()}] ${text}`);
+    }
     if (msg.type() === 'error') {
-      collectors.consoleErrors.push(msg.text());
+      collectors.consoleErrors.push(text);
     }
   });
 
@@ -38,6 +44,10 @@ function assertNoRuntimeErrors(collectors: ErrorCollectors) {
     `Unexpected console.error: ${collectors.consoleErrors.join(' | ')}`
   ).toEqual([]);
   expect(
+    collectors.shaderErrors,
+    `Unexpected WebGL/GLSL shader error: ${collectors.shaderErrors.join(' | ')}`
+  ).toEqual([]);
+  expect(
     collectors.pageErrors,
     `Unexpected pageerror: ${collectors.pageErrors.join(' | ')}`
   ).toEqual([]);
@@ -57,7 +67,27 @@ async function enterExhibition(page: Page) {
   await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
 }
 
-test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
+async function clickCenterExhibitOnCanvas(page: Page) {
+  const canvas = page.locator('canvas');
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+
+  const centerX = box!.x + box!.width / 2;
+  const centerY = box!.y + box!.height / 2;
+
+  let attempt = 0;
+  await expect
+    .poll(async () => {
+      attempt += 1;
+      await page.mouse.move(centerX + (attempt % 2) * 2, centerY);
+      return page.evaluate(() => document.body.style.cursor);
+    })
+    .toBe('pointer');
+
+  await page.mouse.click(centerX, centerY);
+}
+
+test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
   test('TC-01: Clean Boot & Zero Errors', async ({ page }) => {
     const errors = attachErrorCollectors(page);
 
@@ -82,9 +112,9 @@ test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
 
     await expect(overlay).toBeHidden();
     await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /audio galeri/i })).toContainText(
-      'SOUND ON'
-    );
+    await expect(
+      page.getByRole('button', { name: /audio galeri/i })
+    ).toContainText('SOUND ON');
 
     await page.waitForTimeout(500);
     assertNoRuntimeErrors(errors);
@@ -111,9 +141,7 @@ test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
     expect(bufferDims.width).toBeGreaterThan(0);
     expect(bufferDims.height).toBeGreaterThan(0);
 
-    await expect(
-      page.getByText('WebGL Context Interrupted')
-    ).toHaveCount(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
     assertNoRuntimeErrors(errors);
   });
 
@@ -142,7 +170,7 @@ test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
     }
 
     await expect(
-      page.getByText(/ROOM 01 \/ 01 — SAMPLE EXHIBITION WING/)
+      page.getByText(/ROOM 01 \/ 01 — SAMPLE GALLERY WING/)
     ).toBeVisible();
 
     const updatedProgress = Number(
@@ -160,48 +188,30 @@ test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
     await page.goto('/', { waitUntil: 'load' });
     await enterExhibition(page);
 
-    // Navigate smoothly to ~55% where Exhibit 01 (West Wall Frame) faces the camera
     const maxScroll = await page.evaluate(
       () => document.documentElement.scrollHeight - window.innerHeight
     );
-    await page.mouse.wheel(0, Math.round(maxScroll * 0.55));
+    await page.mouse.wheel(0, Math.round(maxScroll * 0.36));
 
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    await expect
-      .poll(async () => Number(await progressBar.getAttribute('aria-valuenow')))
-      .toBeGreaterThanOrEqual(52);
+    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
+    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-01');
 
-    // Allow CameraRig damping to settle on Exhibit 01
+    // Allow CameraRig damping to settle squarely in front of Exhibit 01
     await page.waitForTimeout(1600);
 
-    const canvas = page.locator('canvas');
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-
-    const centerX = box!.x + box!.width / 2;
-    const centerY = box!.y + box!.height / 2;
-
-    let attempt = 0;
-    await expect
-      .poll(async () => {
-        attempt += 1;
-        await page.mouse.move(centerX + (attempt % 2) * 2, centerY);
-        return page.evaluate(() => document.body.style.cursor);
-      })
-      .toBe('pointer');
-
-    await page.mouse.click(centerX, centerY);
+    await clickCenterExhibitOnCanvas(page);
 
     const drawer = page.locator('aside[role="dialog"]');
     await expect(drawer).toBeVisible();
-    await expect(drawer).toContainText('SLOT 01 — AWAITING MEMORY');
-    await expect(drawer).toContainText('RM-01 / SLOT 01');
+    await expect(drawer).toContainText('SLOT 01 — PORTRAIT ARCHIVE');
+    await expect(drawer).toContainText('EX-01');
 
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
 
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan galeri/i,
+    });
     const beforeScroll = Number(await progressBar.getAttribute('aria-valuenow'));
 
     await page.mouse.wheel(0, 500);
@@ -366,6 +376,168 @@ test.describe('Our Story — Sprint 0 Black-Box Suite', () => {
         overflowPreview,
         `${vp.name} /wishlist?preview=sample overflow`
       ).toBe(true);
+    }
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-10: WebGL & GLSL Shader Integrity', async ({ page }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await enterExhibition(page);
+
+    const maxScroll = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight
+    );
+    const steps = 12;
+    const stepDelta = Math.ceil(maxScroll / steps);
+
+    for (let i = 0; i < steps; i++) {
+      await page.mouse.wheel(0, stepDelta);
+      await page.waitForTimeout(220);
+    }
+
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan galeri/i,
+    });
+    await expect
+      .poll(async () => Number(await progressBar.getAttribute('aria-valuenow')))
+      .toBeGreaterThanOrEqual(95);
+
+    await page.waitForTimeout(600);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-11: Strict Sequential Exhibit Order (01 -> 02 -> 03)', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await enterExhibition(page);
+
+    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
+    const maxScroll = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight
+    );
+
+    const steps = 10;
+    const stepDelta = Math.ceil(maxScroll / steps);
+    const seenRooms: string[] = [];
+    const seenExhibits: string[] = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const { room, exhibit } = await hud.evaluate((el) => ({
+        room: el.getAttribute('data-active-room') ?? '',
+        exhibit: el.getAttribute('data-nearest-exhibit') ?? '',
+      }));
+
+      if (room && seenRooms[seenRooms.length - 1] !== room) {
+        seenRooms.push(room);
+      }
+      if (exhibit && seenExhibits[seenExhibits.length - 1] !== exhibit) {
+        seenExhibits.push(exhibit);
+      }
+
+      if (i < steps) {
+        await page.mouse.wheel(0, stepDelta);
+        await page.waitForTimeout(150);
+      }
+    }
+
+    expect(seenRooms).toEqual(['room-00-foyer', 'room-01-gallery']);
+    expect(seenExhibits).toEqual(['exhibit-01', 'exhibit-02', 'exhibit-03']);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-12: Multi-Media Image & Video Inspect Flow', async ({ page }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await enterExhibition(page);
+
+    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan galeri/i,
+    });
+    const drawer = page.locator('aside[role="dialog"]');
+
+    const maxScroll = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight
+    );
+
+    // 1. Inspect Exhibit 01 (Image Archive)
+    await page.mouse.wheel(0, Math.round(maxScroll * 0.36));
+    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-01');
+    await page.waitForTimeout(1600);
+
+    await clickCenterExhibitOnCanvas(page);
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('EX-01');
+    await expect(drawer).toContainText('SLOT 01 — PORTRAIT ARCHIVE');
+    await expect(drawer).toContainText('IMAGE');
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    const afterEx1 = Number(await progressBar.getAttribute('aria-valuenow'));
+    await page.mouse.wheel(0, Math.round(maxScroll * 0.21));
+    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-02');
+    const atEx2 = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(atEx2).toBeGreaterThan(afterEx1);
+
+    // 2. Inspect Exhibit 02 (Video Archive)
+    await page.waitForTimeout(1600);
+    await clickCenterExhibitOnCanvas(page);
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('EX-02');
+    await expect(drawer).toContainText('SLOT 02 — MOTION ARCHIVE');
+    await expect(drawer).toContainText('VIDEO');
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    await page.mouse.wheel(0, 320);
+    await page.waitForTimeout(450);
+    const afterEx2 = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(afterEx2).toBeGreaterThan(atEx2);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-13: Dark-Theme HUD Visibility & Responsive Overflow', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const viewports = [
+      { name: 'Desktop', width: 1440, height: 900 },
+      { name: 'Mobile', width: 390, height: 844 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto('/', { waitUntil: 'load' });
+      await enterExhibition(page);
+
+      await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(/ROOM 00 \/ 01 — PROLOGUE FOYER/)
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /audio galeri/i })
+      ).toBeVisible();
+      await expect(page.getByRole('link', { name: 'WISHLIST' })).toBeVisible();
+      await expect(
+        page.getByRole('progressbar', { name: /Progres perjalanan galeri/i })
+      ).toBeVisible();
+
+      const fitsWidth = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsWidth, `${vp.name} dark HUD horizontal overflow`).toBe(true);
     }
 
     assertNoRuntimeErrors(errors);
