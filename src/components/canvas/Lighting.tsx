@@ -3,8 +3,17 @@
 import { Suspense } from 'react';
 import { Environment } from '@react-three/drei';
 import { MUSEUM_LAYOUT, ROOM_HEIGHT } from '@/lib/roomLayout';
+import { useMuseumStore } from '@/store/useMuseumStore';
 
 export function Lighting() {
+  const activeRoomId = useMuseumStore((state) => state.activeRoomId);
+  const targetRoomId = useMuseumStore((state) => state.targetRoomId);
+
+  const visibleBayExhibits = MUSEUM_LAYOUT.exhibits.filter(
+    (exhibit) =>
+      exhibit.roomId === activeRoomId || exhibit.roomId === targetRoomId
+  );
+
   return (
     <>
       <color attach="background" args={['#0E0D0C']} />
@@ -31,8 +40,8 @@ export function Lighting() {
           shadow-normalBias={0.02}
         />
 
-        {/* Lightweight non-shadow bay accent lights above each exhibit */}
-        {MUSEUM_LAYOUT.exhibits.map((exhibit) => {
+        {/* Lightweight non-shadow bay accent lights only for active/target wing */}
+        {visibleBayExhibits.map((exhibit) => {
           const inwardSign = exhibit.side === 'left' ? 1 : -1;
           return (
             <pointLight

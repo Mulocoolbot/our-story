@@ -75,7 +75,7 @@ export function InspectDrawer() {
             type="button"
             onClick={handleClose}
             aria-label="Tutup panel plakat artefak"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center border border-[#A68A64]/30 text-[#F4F2EE] transition-all duration-150 hover:border-[#A68A64] hover:text-[#A68A64] active:scale-[0.98]"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center border border-[#A68A64]/30 text-[#F4F2EE] transition-all duration-150 hover:border-[#A68A64] hover:text-[#A68A64] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -171,7 +171,7 @@ export function InspectDrawer() {
         <button
           type="button"
           onClick={handleClose}
-          className="min-h-[44px] w-full border border-[#A68A64]/60 px-4 py-2.5 font-mono text-xs uppercase tracking-[0.18em] text-[#F4F2EE] transition-all duration-150 hover:border-[#A68A64] hover:bg-[#A68A64] hover:text-[#11100F] active:scale-[0.98]"
+          className="min-h-[44px] w-full border border-[#A68A64]/60 px-4 py-2.5 font-mono text-xs uppercase tracking-[0.18em] text-[#F4F2EE] transition-all duration-150 hover:border-[#A68A64] hover:bg-[#A68A64] hover:text-[#11100F] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
         >
           Kembali ke Galeri
         </button>

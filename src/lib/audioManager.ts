@@ -5,6 +5,12 @@ const DEFAULT_CLICK_SRC = ['/audio/artifact-click.wav'];
 const AMBIENT_TARGET_VOLUME = 0.32;
 const FADE_IN_MS = 1500;
 const CHORD_FREQUENCIES = [174.61, 220.0, 261.63, 329.63] as const; // Fmaj7 pad
+const FIRST_GESTURE_EVENTS = [
+  'pointerdown',
+  'wheel',
+  'keydown',
+  'touchstart',
+] as const;
 
 class GalleryAudioManager {
   private bgm: Howl | null = null;
@@ -19,9 +25,62 @@ class GalleryAudioManager {
   private useFallbackSynth = false;
   private wasPlayingBeforeHide = false;
   private ambientActive = false;
+  private hasUnlocked = false;
+  private disarmAutoUnlockFn: (() => void) | null = null;
+
+  public armAutoUnlock(onUnlocked?: (ready: boolean) => void): () => void {
+    if (typeof window === 'undefined') return () => {};
+
+    if (this.hasUnlocked) {
+      if (!this.isMuted && !this.ambientActive) {
+        this.unlockAndStart();
+      }
+      onUnlocked?.(true);
+      return () => {};
+    }
+
+    this.disarmAutoUnlock();
+
+    const handleFirstGesture = () => {
+      this.disarmAutoUnlock();
+      this.hasUnlocked = true;
+      const ready = this.unlockAndStart();
+      onUnlocked?.(ready);
+    };
+
+    for (const eventName of FIRST_GESTURE_EVENTS) {
+      window.addEventListener(eventName, handleFirstGesture, {
+        once: true,
+        passive: true,
+      });
+    }
+
+    const disarm = () => {
+      for (const eventName of FIRST_GESTURE_EVENTS) {
+        window.removeEventListener(eventName, handleFirstGesture);
+      }
+      if (this.disarmAutoUnlockFn === disarm) {
+        this.disarmAutoUnlockFn = null;
+      }
+    };
+
+    this.disarmAutoUnlockFn = disarm;
+    return disarm;
+  }
+
+  private disarmAutoUnlock(): void {
+    if (this.disarmAutoUnlockFn) {
+      const fn = this.disarmAutoUnlockFn;
+      this.disarmAutoUnlockFn = null;
+      fn();
+    }
+  }
 
   public unlockAndStart(): boolean {
     if (typeof window === 'undefined') return false;
+
+    this.disarmAutoUnlock();
+    this.hasUnlocked = true;
 
     if (!this.initialized) {
       this.init();
@@ -213,6 +272,8 @@ class GalleryAudioManager {
     if (this.ambientActive) {
       this.ensureAudioContextResumed();
       this.startAmbientPlayback(600);
+    } else if (this.hasUnlocked) {
+      this.unlockAndStart();
     }
   }
 
@@ -263,6 +324,7 @@ class GalleryAudioManager {
   }
 
   public dispose(): void {
+    this.disarmAutoUnlock();
     this.clearPendingPauseTimer();
 
     if (typeof document !== 'undefined') {
@@ -290,6 +352,7 @@ class GalleryAudioManager {
     this.webAudioCtx = null;
     this.initialized = false;
     this.ambientActive = false;
+    this.hasUnlocked = false;
   }
 }
 

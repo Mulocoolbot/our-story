@@ -1,269 +1,308 @@
 import * as THREE from 'three';
 import {
-  BAY_SPACING,
-  CAMERA_EYE_Y,
-  ENTRY_ZONE_LENGTH,
-  EXHIBIT_CENTER_Y,
+  type ComputedRoom,
   MUSEUM_LAYOUT,
-  MuseumLayout,
+  type MuseumLayout,
+  type Vec3,
   getComputedExhibitById,
   getComputedRoomById,
 } from '@/lib/roomLayout';
 
-export interface MuseumCameraPath {
+export const EXTERIOR_HUB_START_POS: Vec3 = [0, 1.75, 19.5];
+export const EXTERIOR_HUB_END_POS: Vec3 = [0, 1.72, -0.8];
+export const EYE_LEVEL_LOOK_Y = 1.65;
+export const ROOM_WALK_EYE_Y = 1.68;
+export const HUB_TO_ROOM_DURATION_SEC = 2.5;
+export const WALK_HEAD_BOB_AMPLITUDE = 0.015;
+export const WALK_HEAD_BOB_CYCLES = 4.5;
+
+const MIN_TRANSITION_DURATION_SEC = 2.2;
+const MAX_TRANSITION_DURATION_SEC = 2.8;
+const TRANSITION_WALK_SPEED = 8.5;
+const MIN_SEPARATION = 0.05;
+
+export interface ArcLengthCameraPath {
   positionCurve: THREE.CatmullRomCurve3;
   lookAtCurve: THREE.CatmullRomCurve3;
-  roomStartProgress: Map<string, number>;
-  exhibitCenterProgress: Map<string, number>;
-  controlPointCount: number;
+  arcLength: number;
 }
 
-export interface ActiveCameraContext {
-  activeRoomId: string;
-  nearestExhibitId: string | null;
-  nearestExhibitIndex: number | null;
+export interface HubToRoomTransitionPath extends ArcLengthCameraPath {
+  duration: number;
+  roomId: string | null;
 }
 
-const DWELL_HALF_Z = 0.9;
-const LOOK_OFFSET_Z = 0.14;
-const APPROACH_OFFSET_X = 0.45;
-const CENTER_OFFSET_X = 0.65;
-const MIN_CHORD_LENGTH = 0.01;
+const exteriorHubPathCache = new WeakMap<MuseumLayout, ArcLengthCameraPath>();
+const roomWalkPathCache = new WeakMap<ComputedRoom, ArcLengthCameraPath>();
 
-const pathCache = new WeakMap<MuseumLayout, MuseumCameraPath>();
-const scratchContextPos = new THREE.Vector3();
-
-function enforceMinimumSeparation(points: THREE.Vector3[]): void {
-  for (let i = 1; i < points.length; i++) {
-    if (points[i].distanceTo(points[i - 1]) < MIN_CHORD_LENGTH) {
-      points[i].z -= 0.02;
-    }
-  }
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
 
-export function buildMuseumCameraPath(
-  layout: MuseumLayout
-): MuseumCameraPath {
-  const positionPoints: THREE.Vector3[] = [];
-  const lookAtPoints: THREE.Vector3[] = [];
-  const roomStartIndex = new Map<string, number>();
-  const exhibitCenterIndex = new Map<string, number>();
-
-  if (layout.rooms.length === 0) {
-    positionPoints.push(
-      new THREE.Vector3(0, CAMERA_EYE_Y, 0),
-      new THREE.Vector3(0, CAMERA_EYE_Y, -2)
-    );
-    lookAtPoints.push(
-      new THREE.Vector3(0, CAMERA_EYE_Y, -4),
-      new THREE.Vector3(0, CAMERA_EYE_Y, -6)
-    );
-
-    return {
-      positionCurve: new THREE.CatmullRomCurve3(
-        positionPoints,
-        false,
-        'centripetal'
-      ),
-      lookAtCurve: new THREE.CatmullRomCurve3(
-        lookAtPoints,
-        false,
-        'centripetal'
-      ),
-      roomStartProgress: new Map<string, number>(),
-      exhibitCenterProgress: new Map<string, number>(),
-      controlPointCount: positionPoints.length,
-    };
-  }
-
-  for (let r = 0; r < layout.rooms.length; r++) {
-    const room = layout.rooms[r];
-    roomStartIndex.set(room.id, positionPoints.length);
-
-    if (r === 0 && room.type === 'foyer') {
-      positionPoints.push(new THREE.Vector3(0, CAMERA_EYE_Y, room.zStart - 1.4));
-      lookAtPoints.push(new THREE.Vector3(0, 2.55, room.zEnd + 0.23));
-
-      if (room.exhibits.length === 0) {
-        positionPoints.push(
-          new THREE.Vector3(0, CAMERA_EYE_Y, room.zStart - room.length * 0.62)
-        );
-        lookAtPoints.push(new THREE.Vector3(0, 2.0, room.zEnd - 3.0));
-      }
-    } else {
-      const entryZ = room.zStart - Math.min(2.0, ENTRY_ZONE_LENGTH * 0.48);
-      positionPoints.push(new THREE.Vector3(0, CAMERA_EYE_Y, entryZ));
-      lookAtPoints.push(
-        new THREE.Vector3(
-          0,
-          1.85,
-          room.zStart - Math.min(room.length * 0.6, 9.5)
-        )
-      );
-    }
-
-    for (const exhibit of room.exhibits) {
-      const inwardSign = exhibit.side === 'left' ? 1 : -1;
-      const frameX = exhibit.position[0];
-      const exhibitZ = exhibit.position[2];
-      const approachX = inwardSign * APPROACH_OFFSET_X;
-      const centerX = inwardSign * CENTER_OFFSET_X;
-
-      positionPoints.push(
-        new THREE.Vector3(approachX, CAMERA_EYE_Y, exhibitZ + DWELL_HALF_Z)
-      );
-      lookAtPoints.push(
-        new THREE.Vector3(frameX, EXHIBIT_CENTER_Y, exhibitZ + LOOK_OFFSET_Z)
-      );
-
-      exhibitCenterIndex.set(exhibit.id, positionPoints.length);
-      positionPoints.push(
-        new THREE.Vector3(centerX, CAMERA_EYE_Y, exhibitZ)
-      );
-      lookAtPoints.push(
-        new THREE.Vector3(frameX, EXHIBIT_CENTER_Y, exhibitZ)
-      );
-
-      positionPoints.push(
-        new THREE.Vector3(approachX, CAMERA_EYE_Y, exhibitZ - DWELL_HALF_Z)
-      );
-      lookAtPoints.push(
-        new THREE.Vector3(frameX, EXHIBIT_CENTER_Y, exhibitZ - LOOK_OFFSET_Z)
-      );
-    }
-
-    if (r < layout.corridors.length) {
-      const corridor = layout.corridors[r];
-      const nextRoom = layout.rooms[r + 1];
-
-      if (room.exhibits.length > 0) {
-        positionPoints.push(
-          new THREE.Vector3(0, CAMERA_EYE_Y, room.zEnd + 1.8)
-        );
-        lookAtPoints.push(new THREE.Vector3(0, 1.8, corridor.zEnd - 3.0));
-      }
-
-      positionPoints.push(
-        new THREE.Vector3(0, CAMERA_EYE_Y, corridor.zCenter)
-      );
-      lookAtPoints.push(new THREE.Vector3(0, 1.82, nextRoom.zStart - 6.0));
+function dedupeClosePoints(points: THREE.Vector3[]): THREE.Vector3[] {
+  const result: THREE.Vector3[] = [];
+  for (const pt of points) {
+    if (
+      result.length === 0 ||
+      pt.distanceTo(result[result.length - 1]) >= MIN_SEPARATION
+    ) {
+      result.push(pt);
     }
   }
-
-  if (layout.wishlistPortal) {
-    const portal = layout.wishlistPortal;
-    const approachZ = portal.cameraPos[2] + 1.5;
-    const lastZ = positionPoints[positionPoints.length - 1]?.z ?? 0;
-
-    if (lastZ - approachZ >= 0.5) {
-      positionPoints.push(new THREE.Vector3(0, CAMERA_EYE_Y, approachZ));
-      lookAtPoints.push(new THREE.Vector3(0, 1.85, portal.wallZ + 0.25));
-    }
-
-    positionPoints.push(new THREE.Vector3(...portal.cameraPos));
-    lookAtPoints.push(new THREE.Vector3(...portal.lookAt));
+  if (result.length === 1) {
+    const p = result[0];
+    result.push(new THREE.Vector3(p.x, p.y, p.z - 0.1));
   }
+  return result;
+}
 
-  enforceMinimumSeparation(positionPoints);
-  enforceMinimumSeparation(lookAtPoints);
+export function cubicInOut(t: number): number {
+  const x = clampUnit(t);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
 
-  const count = positionPoints.length;
-  const denom = Math.max(1, count - 1);
+export function computeWalkHeadBob(normalizedTime: number): number {
+  const t = clampUnit(normalizedTime);
+  const envelope = Math.sin(Math.PI * t);
+  return (
+    Math.sin(t * Math.PI * 2 * WALK_HEAD_BOB_CYCLES) *
+    WALK_HEAD_BOB_AMPLITUDE *
+    envelope
+  );
+}
 
-  const roomStartProgress = new Map<string, number>();
-  for (const [roomId, idx] of roomStartIndex.entries()) {
-    roomStartProgress.set(roomId, idx / denom);
-  }
+export function buildExteriorToHubPath(
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): ArcLengthCameraPath {
+  const cached = exteriorHubPathCache.get(layout);
+  if (cached) return cached;
 
-  const exhibitCenterProgress = new Map<string, number>();
-  for (const [exhibitId, idx] of exhibitCenterIndex.entries()) {
-    exhibitCenterProgress.set(exhibitId, idx / denom);
-  }
+  const startPos = layout.exterior.cameraStartPos ?? EXTERIOR_HUB_START_POS;
+  const endPos = layout.hub.cameraPos ?? EXTERIOR_HUB_END_POS;
 
-  return {
-    positionCurve: new THREE.CatmullRomCurve3(
-      positionPoints,
-      false,
-      'centripetal'
-    ),
-    lookAtCurve: new THREE.CatmullRomCurve3(lookAtPoints, false, 'centripetal'),
-    roomStartProgress,
-    exhibitCenterProgress,
-    controlPointCount: count,
+  const positionCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(startPos[0], startPos[1], startPos[2]),
+      new THREE.Vector3(0, 1.74, 12.8),
+      new THREE.Vector3(0, 1.73, 6.0),
+      new THREE.Vector3(endPos[0], endPos[1], endPos[2]),
+    ],
+    false,
+    'centripetal'
+  );
+
+  const lookAtCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, 6.0),
+      new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, 1.0),
+      new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, -3.5),
+      new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, -4.5),
+    ],
+    false,
+    'centripetal'
+  );
+
+  const built: ArcLengthCameraPath = {
+    positionCurve,
+    lookAtCurve,
+    arcLength: positionCurve.getLength(),
   };
-}
 
-function getCachedMuseumCameraPath(layout: MuseumLayout): MuseumCameraPath {
-  const existing = pathCache.get(layout);
-  if (existing) return existing;
-
-  const built = buildMuseumCameraPath(layout);
-  pathCache.set(layout, built);
+  exteriorHubPathCache.set(layout, built);
   return built;
 }
 
-const defaultCameraPath = getCachedMuseumCameraPath(MUSEUM_LAYOUT);
+export function buildRoomWalkPath(room: ComputedRoom): ArcLengthCameraPath {
+  const cached = roomWalkPathCache.get(room);
+  if (cached) return cached;
 
-export function getActiveContextAtProgress(
-  layout: MuseumLayout,
-  progress: number
-): ActiveCameraContext {
-  if (layout.rooms.length === 0) {
-    return {
-      activeRoomId: '',
-      nearestExhibitId: null,
-      nearestExhibitIndex: null,
-    };
-  }
+  const eyeY = room.floorY + ROOM_WALK_EYE_Y;
+  const lookY = room.floorY + EYE_LEVEL_LOOK_Y;
+  const midZ = (room.cameraStartZ + room.cameraEndZ) / 2;
 
-  const clamped = Math.min(1, Math.max(0, progress));
-  const path = getCachedMuseumCameraPath(layout);
-  path.positionCurve.getPoint(clamped, scratchContextPos);
-  const camZ = scratchContextPos.z;
+  const positionCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(room.centerX, eyeY, room.cameraStartZ),
+      new THREE.Vector3(room.centerX, eyeY, midZ),
+      new THREE.Vector3(room.centerX, eyeY, room.cameraEndZ),
+    ],
+    false,
+    'centripetal'
+  );
 
-  let activeRoom = layout.rooms[0];
-  for (let i = 0; i < layout.corridors.length; i++) {
-    if (camZ <= layout.corridors[i].zCenter) {
-      activeRoom = layout.rooms[i + 1];
-    } else {
-      break;
-    }
-  }
+  const lookAtCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(room.centerX, lookY, room.cameraStartZ - 6.0),
+      new THREE.Vector3(room.centerX, lookY, midZ - 6.0),
+      new THREE.Vector3(room.centerX, lookY, room.cameraEndZ - 6.0),
+    ],
+    false,
+    'centripetal'
+  );
 
-  let bestExhibit = activeRoom.exhibits[0];
-  let bestDist = Infinity;
+  const built: ArcLengthCameraPath = {
+    positionCurve,
+    lookAtCurve,
+    arcLength: positionCurve.getLength(),
+  };
 
-  for (const exhibit of activeRoom.exhibits) {
-    const dist = Math.abs(camZ - exhibit.position[2]);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestExhibit = exhibit;
-    }
-  }
+  roomWalkPathCache.set(room, built);
+  return built;
+}
 
-  if (bestExhibit && bestDist <= BAY_SPACING * 0.55) {
-    return {
-      activeRoomId: activeRoom.id,
-      nearestExhibitId: bestExhibit.id,
-      nearestExhibitIndex: bestExhibit.index,
-    };
-  }
+export function buildHubToRoomPath(
+  room: ComputedRoom,
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): HubToRoomTransitionPath {
+  const hubPos = layout.hub.cameraPos ?? EXTERIOR_HUB_END_POS;
+  const sideSign = room.centerX < 0 ? -1 : 1;
+  const targetEyeY = room.floorY + ROOM_WALK_EYE_Y;
+  const targetLookY = room.floorY + EYE_LEVEL_LOOK_Y;
+
+  const positionPoints = dedupeClosePoints([
+    new THREE.Vector3(hubPos[0], hubPos[1], hubPos[2]),
+    new THREE.Vector3(sideSign * 3.2, 1.71, -4.5),
+    new THREE.Vector3(sideSign * 4.4, 1.7 + room.floorY * 0.35, -9.6),
+    new THREE.Vector3(room.centerX, targetEyeY, room.zStart + 1.2),
+    new THREE.Vector3(room.centerX, targetEyeY, room.cameraStartZ),
+  ]);
+
+  const lookAtPoints = dedupeClosePoints([
+    new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, -4.5),
+    new THREE.Vector3(sideSign * 3.8, EYE_LEVEL_LOOK_Y, -9.5),
+    new THREE.Vector3(
+      (sideSign * 4.4 + room.centerX) * 0.5,
+      (EYE_LEVEL_LOOK_Y + targetLookY) * 0.5,
+      room.zStart - 1.5
+    ),
+    new THREE.Vector3(room.centerX, targetLookY, room.zStart - 4.5),
+    new THREE.Vector3(room.centerX, targetLookY, room.cameraStartZ - 6.0),
+  ]);
+
+  const positionCurve = new THREE.CatmullRomCurve3(
+    positionPoints,
+    false,
+    'centripetal'
+  );
+  const lookAtCurve = new THREE.CatmullRomCurve3(
+    lookAtPoints,
+    false,
+    'centripetal'
+  );
+
+  const arcLength = positionCurve.getLength();
+  const duration = THREE.MathUtils.clamp(
+    arcLength / TRANSITION_WALK_SPEED,
+    MIN_TRANSITION_DURATION_SEC,
+    MAX_TRANSITION_DURATION_SEC
+  );
 
   return {
-    activeRoomId: activeRoom.id,
-    nearestExhibitId: null,
-    nearestExhibitIndex: null,
+    positionCurve,
+    lookAtCurve,
+    arcLength,
+    duration,
+    roomId: room.id,
   };
 }
 
-export function sampleCameraPose(
+export function buildRoomToHubPath(
+  room: ComputedRoom | undefined,
+  fromPosition: THREE.Vector3,
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): HubToRoomTransitionPath {
+  const hubPos = layout.hub.cameraPos ?? EXTERIOR_HUB_END_POS;
+  const startX = fromPosition.x;
+  const startY = fromPosition.y;
+  const startZ = fromPosition.z;
+  const sideSign = (room ? room.centerX : startX) < 0 ? -1 : 1;
+  const roomExitZ = room ? room.zStart + 1.2 : Math.max(startZ + 3.0, -13.0);
+  const roomX = room ? room.centerX : startX;
+  const roomLookY = room ? room.floorY + EYE_LEVEL_LOOK_Y : EYE_LEVEL_LOOK_Y;
+
+  const positionPoints = dedupeClosePoints([
+    new THREE.Vector3(startX, startY, startZ),
+    new THREE.Vector3(roomX, room ? room.floorY + ROOM_WALK_EYE_Y : startY, roomExitZ),
+    new THREE.Vector3(sideSign * 4.4, 1.7 + (room?.floorY ?? 0) * 0.35, -9.6),
+    new THREE.Vector3(sideSign * 3.2, 1.71, -4.5),
+    new THREE.Vector3(hubPos[0], hubPos[1], hubPos[2]),
+  ]);
+
+  const lookAtPoints = dedupeClosePoints([
+    new THREE.Vector3(roomX, roomLookY, startZ + 4.0),
+    new THREE.Vector3(sideSign * 4.4, EYE_LEVEL_LOOK_Y, -9.0),
+    new THREE.Vector3(sideSign * 2.4, EYE_LEVEL_LOOK_Y, -4.5),
+    new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, -3.5),
+    new THREE.Vector3(0, EYE_LEVEL_LOOK_Y, -4.5),
+  ]);
+
+  const positionCurve = new THREE.CatmullRomCurve3(
+    positionPoints,
+    false,
+    'centripetal'
+  );
+  const lookAtCurve = new THREE.CatmullRomCurve3(
+    lookAtPoints,
+    false,
+    'centripetal'
+  );
+
+  const arcLength = positionCurve.getLength();
+  const duration = THREE.MathUtils.clamp(
+    arcLength / TRANSITION_WALK_SPEED,
+    MIN_TRANSITION_DURATION_SEC,
+    MAX_TRANSITION_DURATION_SEC
+  );
+
+  return {
+    positionCurve,
+    lookAtCurve,
+    arcLength,
+    duration,
+    roomId: null,
+  };
+}
+
+export function sampleExteriorToHubPose(
   progress: number,
+  outPosition: THREE.Vector3,
+  outLookAt: THREE.Vector3,
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): void {
+  const path = buildExteriorToHubPath(layout);
+  const t = clampUnit(progress);
+  path.positionCurve.getPointAt(t, outPosition);
+  path.lookAtCurve.getPointAt(t, outLookAt);
+}
+
+export function sampleRoomWalkPose(
+  roomId: string,
+  progress: number,
+  outPosition: THREE.Vector3,
+  outLookAt: THREE.Vector3,
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): boolean {
+  const room = getComputedRoomById(roomId, layout);
+  if (!room) return false;
+
+  const path = buildRoomWalkPath(room);
+  const t = clampUnit(progress);
+  path.positionCurve.getPointAt(t, outPosition);
+  path.lookAtCurve.getPointAt(t, outLookAt);
+  return true;
+}
+
+export function sampleTransitionPose(
+  path: HubToRoomTransitionPath,
+  normalizedTime: number,
   outPosition: THREE.Vector3,
   outLookAt: THREE.Vector3
 ): void {
-  const clamped = Math.min(1, Math.max(0, progress));
-  defaultCameraPath.positionCurve.getPoint(clamped, outPosition);
-  defaultCameraPath.lookAtCurve.getPoint(clamped, outLookAt);
+  const t = clampUnit(normalizedTime);
+  const eased = cubicInOut(t);
+  path.positionCurve.getPointAt(eased, outPosition);
+  path.lookAtCurve.getPointAt(eased, outLookAt);
+  outPosition.y += computeWalkHeadBob(t);
 }
 
 export function getExhibitFocusPose(
@@ -278,9 +317,14 @@ export function getExhibitFocusPose(
   return true;
 }
 
+export function sampleCameraPose(
+  progress: number,
+  outPosition: THREE.Vector3,
+  outLookAt: THREE.Vector3
+): void {
+  sampleExteriorToHubPose(progress, outPosition, outLookAt, MUSEUM_LAYOUT);
+}
+
 export function getRoomFocusProgress(roomId: string): number {
-  const progress = defaultCameraPath.roomStartProgress.get(roomId);
-  if (progress !== undefined) return progress;
-  const room = getComputedRoomById(roomId);
-  return room ? room.scrollStart : 0;
+  return getComputedRoomById(roomId, MUSEUM_LAYOUT) ? 0 : 0;
 }

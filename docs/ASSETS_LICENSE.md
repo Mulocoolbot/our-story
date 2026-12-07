@@ -32,6 +32,7 @@ Dokumen ini mencatat seluruh aset media pihak ketiga yang berada di direktori `p
 | Path Lokal | Nama Aset | Ukuran Aktual | Kreator / Paket | Lisensi | Halaman Sumber | URL Unduh Langsung | Checksum (SHA-1) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `public/fonts/jetbrains-mono-latin-400.woff` | JetBrains Mono Regular 400 (WOFF) | 27,848 B (~27 KB) | JetBrains / `@fontsource/jetbrains-mono@5.2.5` | SIL OFL 1.1 | https://github.com/JetBrains/JetBrainsMono | https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.2.5/files/jetbrains-mono-latin-400-normal.woff | `7098996ef3204b4fbc20241f2784790f8dcee3b5` |
+| `public/fonts/instrument-serif-latin-400.woff` | Instrument Serif Regular 400 (WOFF) | 18,344 B (~18 KB) | Instrument / `@fontsource/instrument-serif@5.2.5` | SIL OFL 1.1 | https://github.com/Instrument/instrument-serif | https://cdn.jsdelivr.net/npm/@fontsource/instrument-serif@5.2.5/files/instrument-serif-latin-400-normal.woff | `2eaa7e0d750c3195daa06231f0ee545d6b9fcf63` |
 
 ---
 

@@ -1,146 +1,165 @@
 'use client';
 
-import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { getRoomById, ROOMS_CONFIG } from '@/data/rooms.config';
+import { getRoomById } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
-import { getRoomFocusProgress } from '@/lib/cameraPath';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
-interface MuseumHUDProps {
-  onNavigateToProgress: (progress: number) => void;
+const HUB_HINT_DURATION_MS = 4500;
+
+function HubInteractionHint() {
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    const timerId = window.setTimeout(() => {
+      setVisible(false);
+    }, HUB_HINT_DURATION_MS);
+
+    const handleFirstPointer = () => {
+      setVisible(false);
+    };
+
+    window.addEventListener('pointerdown', handleFirstPointer, {
+      once: true,
+      passive: true,
+    });
+
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener('pointerdown', handleFirstPointer);
+    };
+  }, []);
+
+  return (
+    <p
+      aria-hidden={!visible}
+      className={`font-mono text-[10px] uppercase tracking-[0.24em] text-[#F4F2EE]/80 transition-opacity duration-500 ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
+    >
+      DRAG TO LOOK · CLICK DIRECTORY TO ENTER WING
+    </p>
+  );
 }
 
-export function MuseumHUD({ onNavigateToProgress }: MuseumHUDProps) {
-  const hasEntered = useMuseumStore((state) => state.hasEntered);
-  const scrollProgress = useMuseumStore((state) => state.scrollProgress);
+export function MuseumHUD() {
+  const navigationMode = useMuseumStore((state) => state.navigationMode);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const nearestExhibitId = useMuseumStore((state) => state.nearestExhibitId);
+  const exteriorProgress = useMuseumStore((state) => state.exteriorProgress);
+  const roomScrollProgress = useMuseumStore(
+    (state) => state.roomScrollProgress
+  );
   const isMuted = useMuseumStore((state) => state.isMuted);
+  const audioReady = useMuseumStore((state) => state.audioReady);
   const setMuted = useMuseumStore((state) => state.setMuted);
+  const setAudioReady = useMuseumStore((state) => state.setAudioReady);
+  const setHasInteractedAudio = useMuseumStore(
+    (state) => state.setHasInteractedAudio
+  );
+  const returnToHub = useMuseumStore((state) => state.returnToHub);
 
-  if (!hasEntered) return null;
-
-  const activeRoom = getRoomById(activeRoomId) ?? ROOMS_CONFIG[0];
-  const activeChapter = String(activeRoom.index).padStart(2, '0');
-  const totalChapters = String(ROOMS_CONFIG.length - 1).padStart(2, '0');
-  const progressPercent = Math.round(scrollProgress * 100);
-  const hasStartedScrolling = scrollProgress > 0.02;
+  const activeRoom = getRoomById(activeRoomId);
+  const roomProgressPercent = Math.round(roomScrollProgress * 100);
+  const hideExteriorPrompt = exteriorProgress >= 0.1;
 
   const handleToggleAudio = () => {
     const nextMuted = !isMuted;
     setMuted(nextMuted);
     audioManager.setMuted(nextMuted);
+
+    if (!nextMuted && !audioReady) {
+      const ready = audioManager.unlockAndStart();
+      setAudioReady(ready);
+      setHasInteractedAudio(true);
+    }
+  };
+
+  const handleReturnToHub = () => {
+    audioManager.playArtifactClick();
+    setHasInteractedAudio(true);
+    returnToHub();
   };
 
   return (
     <div
-      data-active-room={activeRoom.id}
+      data-nav-mode={navigationMode}
+      data-active-room={activeRoomId ?? ''}
       data-nearest-exhibit={nearestExhibitId ?? ''}
+      data-exterior-progress={exteriorProgress.toFixed(3)}
       className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 text-[#F4F2EE] md:p-8"
     >
-      {/* Subtle top and bottom nocturnal backdrop gradients for legibility */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-44 bg-gradient-to-b from-[#0E0D0C]/85 via-[#0E0D0C]/35 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-36 bg-gradient-to-t from-[#0E0D0C]/85 via-[#0E0D0C]/35 to-transparent"
-      />
-
       <header className="flex items-start justify-between gap-4">
-        <div className="pointer-events-auto border border-[#A68A64]/30 bg-[#141312]/80 px-4 py-3 backdrop-blur-sm">
-          <p className="font-serif text-xl tracking-tight text-[#F4F2EE] md:text-2xl">
-            OUR STORY
-          </p>
-          <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-[#A68A64] tabular-nums">
-            ROOM {activeChapter} / {totalChapters} — {activeRoom.title}
-          </p>
-          <nav
-            aria-label="Navigasi Ruangan"
-            className="mt-2.5 flex items-center gap-2 border-t border-[#F4F2EE]/15 pt-2"
-          >
-            {ROOMS_CONFIG.map((room) => {
-              const isActive = room.id === activeRoom.id;
-              const chapterIndex = String(room.index).padStart(2, '0');
-              return (
-                <button
-                  key={room.id}
-                  type="button"
-                  onClick={() =>
-                    onNavigateToProgress(getRoomFocusProgress(room.id))
-                  }
-                  aria-current={isActive ? 'step' : undefined}
-                  className={`min-h-[32px] px-2 font-mono text-[10px] uppercase tracking-[0.16em] transition-all duration-150 active:scale-[0.98] ${
-                    isActive
-                      ? 'bg-[#F4F2EE] text-[#11100F]'
-                      : 'text-[#F4F2EE]/65 hover:text-[#F4F2EE]'
-                  }`}
-                >
-                  <span className="tabular-nums">{chapterIndex}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleAudio}
-            aria-label={isMuted ? 'Nyalakan audio galeri' : 'Bisukan audio galeri'}
-            aria-pressed={!isMuted}
-            className="min-h-[44px] inline-flex items-center gap-2 border border-[#A68A64]/30 bg-[#141312]/80 px-3.5 py-2 font-mono text-xs uppercase tracking-[0.16em] text-[#F4F2EE] backdrop-blur-sm transition-all duration-150 hover:border-[#A68A64] active:scale-[0.98]"
-          >
-            {isMuted ? (
-              <VolumeX
-                className="h-4 w-4 text-[#F4F2EE]/60"
-                aria-hidden="true"
-              />
-            ) : (
-              <Volume2 className="h-4 w-4 text-[#A68A64]" aria-hidden="true" />
+        {navigationMode === 'room' ? (
+          <div className="pointer-events-auto flex flex-col items-start gap-0.5">
+            <button
+              type="button"
+              onClick={handleReturnToHub}
+              className="min-h-[44px] inline-flex items-center px-1 font-mono text-[11px] uppercase tracking-[0.2em] text-[#F4F2EE]/90 transition-colors duration-150 hover:text-[#A68A64] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
+            >
+              ← RETURN TO HUB
+            </button>
+            {activeRoom && (
+              <span className="px-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#F4F2EE]/60">
+                {activeRoom.code} — {activeRoom.title}
+              </span>
             )}
-            <span>{isMuted ? 'SOUND OFF' : 'SOUND ON'}</span>
-          </button>
+          </div>
+        ) : (
+          <div aria-hidden="true" />
+        )}
 
-          <Link
-            href="/wishlist"
-            className="min-h-[44px] inline-flex items-center border border-[#A68A64]/30 bg-[#141312]/80 px-4 py-2 font-mono text-xs uppercase tracking-[0.16em] text-[#F4F2EE] backdrop-blur-sm transition-all duration-150 hover:border-[#A68A64] hover:text-[#A68A64] active:scale-[0.98]"
-          >
-            WISHLIST
-          </Link>
-        </div>
+        <button
+          type="button"
+          onClick={handleToggleAudio}
+          aria-label={
+            isMuted ? 'Nyalakan audio galeri' : 'Bisukan audio galeri'
+          }
+          aria-pressed={!isMuted}
+          className="pointer-events-auto min-h-[44px] inline-flex items-center gap-2 bg-transparent px-1 font-mono text-[11px] uppercase tracking-[0.2em] text-[#F4F2EE]/85 transition-colors duration-150 hover:text-[#A68A64] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
+        >
+          {isMuted ? (
+            <VolumeX
+              className="h-3.5 w-3.5 text-[#F4F2EE]/55"
+              aria-hidden="true"
+            />
+          ) : (
+            <Volume2 className="h-3.5 w-3.5 text-[#A68A64]" aria-hidden="true" />
+          )}
+          <span>{isMuted ? 'SOUND OFF' : 'SOUND ON'}</span>
+        </button>
       </header>
 
       <footer className="flex flex-col items-center justify-end pb-1">
-        <p
-          aria-hidden={hasStartedScrolling}
-          className={`mb-3 font-mono text-[11px] uppercase tracking-[0.24em] text-[#F4F2EE] transition-opacity duration-300 ${
-            hasStartedScrolling ? 'opacity-0' : 'opacity-100'
-          }`}
-        >
-          SCROLL TO WALK
-        </p>
+        {navigationMode === 'exterior' && (
+          <p
+            aria-hidden={hideExteriorPrompt}
+            className={`font-mono text-[10px] uppercase tracking-[0.26em] text-[#F4F2EE]/80 transition-opacity duration-500 ${
+              hideExteriorPrompt ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            SCROLL TO ENTER
+          </p>
+        )}
 
-        <div className="flex w-52 flex-col items-center gap-2 sm:w-72">
+        {navigationMode === 'hub' && <HubInteractionHint />}
+
+        {navigationMode === 'room' && (
           <div
             role="progressbar"
-            aria-label="Progres perjalanan galeri"
+            aria-label="Progres perjalanan ruangan"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={progressPercent}
-            className="h-px w-full bg-[#F4F2EE]/20"
+            aria-valuenow={roomProgressPercent}
+            className="fixed inset-x-0 bottom-0 h-px bg-[#F4F2EE]/15"
           >
             <div
               className="h-px bg-[#A68A64] transition-[width] duration-150 ease-out"
-              style={{ width: `${progressPercent}%` }}
+              style={{ width: `${roomProgressPercent}%` }}
             />
           </div>
-          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#F4F2EE]/70 tabular-nums">
-            {progressPercent}%
-          </span>
-        </div>
+        )}
       </footer>
     </div>
   );

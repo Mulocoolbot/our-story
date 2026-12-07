@@ -1,9 +1,10 @@
 import {
-  ExhibitAspectRatio,
-  ExhibitItem,
+  DEFAULT_FLOOR,
+  type ExhibitAspectRatio,
+  type ExhibitItem,
   ROOMS_CONFIG,
-  RoomConfig,
-  RoomType,
+  type RoomConfig,
+  type RoomType,
 } from '@/data/rooms.config';
 
 export type Vec3 = [number, number, number];
@@ -29,6 +30,25 @@ export const WALL_FRAME_INSET = 0.14;
 export const EXHIBIT_CENTER_Y = 1.9;
 export const CAMERA_EYE_Y = 1.72;
 
+export const EXTERIOR_Z_START = 20;
+export const EXTERIOR_Z_END = 6;
+export const EXTERIOR_WIDTH = 28;
+export const EXTERIOR_CAMERA_START: Vec3 = [0, 1.75, 19.5];
+export const EXTERIOR_CAMERA_LOOK_AT: Vec3 = [0, 2.8, 6];
+
+export const HUB_Z_START = 6;
+export const HUB_Z_END = -10;
+export const HUB_WIDTH = 16;
+export const HUB_HEIGHT = 6.4;
+export const HUB_MAP_POSITION: Vec3 = [0, 1.65, -4.5];
+export const HUB_CAMERA_POS: Vec3 = [0, 1.72, -0.8];
+export const HUB_CAMERA_LOOK_AT: Vec3 = [0, 1.65, -4.5];
+
+export const WING_X_SPACING = 20.0;
+export const WING_CONNECTOR_GAP = 4.2;
+export const WING_Z_START = HUB_Z_END - WING_CONNECTOR_GAP;
+export const FLOOR_HEIGHT_STEP = 8.0;
+
 export const PORTAL_WIDTH = 3.0;
 export const PORTAL_HEIGHT = 3.4;
 export const PORTAL_WALL_OFFSET = 0.06;
@@ -44,12 +64,40 @@ export const ASPECT_RATIO_DIMENSIONS: Record<
   '9:16': { width: 1.35, height: 2.4 },
 };
 
+export interface ComputedExteriorLayout {
+  zStart: number;
+  zEnd: number;
+  zCenter: number;
+  width: number;
+  length: number;
+  facadeZ: number;
+  origin: Vec3;
+  cameraStartPos: Vec3;
+  cameraStartLookAt: Vec3;
+}
+
+export interface ComputedHubLayout {
+  zStart: number;
+  zEnd: number;
+  zCenter: number;
+  width: number;
+  height: number;
+  length: number;
+  origin: Vec3;
+  dimensions: Vec3;
+  mapPosition: Vec3;
+  mapRotationY: number;
+  cameraPos: Vec3;
+  cameraLookAt: Vec3;
+}
+
 export interface ComputedExhibit {
   id: string;
   roomId: string;
   index: number;
   item: ExhibitItem;
   side: WallSide;
+  centerAxisZ: number;
   position: Vec3;
   rotationY: number;
   rotation: Vec3;
@@ -58,6 +106,7 @@ export interface ComputedExhibit {
   lookAt: Vec3;
   inspectCameraPos: Vec3;
   inspectLookAt: Vec3;
+  roomProgress: number;
   scrollProgress: number;
 }
 
@@ -65,6 +114,9 @@ export interface ComputedRoom {
   id: string;
   index: number;
   type: RoomType;
+  floor: number;
+  centerX: number;
+  floorY: number;
   config: RoomConfig;
   zStart: number;
   zEnd: number;
@@ -74,6 +126,10 @@ export interface ComputedRoom {
   height: number;
   origin: Vec3;
   dimensions: Vec3;
+  cameraStartZ: number;
+  cameraEndZ: number;
+  entryCameraPos: Vec3;
+  entryCameraLookAt: Vec3;
   scrollStart: number;
   scrollEnd: number;
   exhibits: ComputedExhibit[];
@@ -110,6 +166,9 @@ export interface ComputedCameraWaypoint {
 }
 
 export interface MuseumLayout {
+  exterior: ComputedExteriorLayout;
+  hub: ComputedHubLayout;
+  wings: ComputedRoom[];
   rooms: ComputedRoom[];
   corridors: ComputedCorridor[];
   exhibits: ComputedExhibit[];
@@ -118,62 +177,176 @@ export interface MuseumLayout {
   totalLength: number;
 }
 
+export interface NearestExhibitResult {
+  exhibitId: string | null;
+  exhibitIndex: number | null;
+  axisZ: number;
+}
+
 export function getFrameDimensions(
   aspectRatio: ExhibitAspectRatio
 ): FrameDimensions {
   return ASPECT_RATIO_DIMENSIONS[aspectRatio];
 }
 
-interface RawWaypoint {
-  position: Vec3;
-  lookAt: Vec3;
-  roomId: string;
-  exhibitId?: string;
-  isEndAnchor?: boolean;
+function buildExteriorLayout(): ComputedExteriorLayout {
+  const length = EXTERIOR_Z_START - EXTERIOR_Z_END;
+  const zCenter = (EXTERIOR_Z_START + EXTERIOR_Z_END) / 2;
+
+  return {
+    zStart: EXTERIOR_Z_START,
+    zEnd: EXTERIOR_Z_END,
+    zCenter,
+    width: EXTERIOR_WIDTH,
+    length,
+    facadeZ: EXTERIOR_Z_END,
+    origin: [0, 0, zCenter],
+    cameraStartPos: [...EXTERIOR_CAMERA_START],
+    cameraStartLookAt: [...EXTERIOR_CAMERA_LOOK_AT],
+  };
+}
+
+function buildHubLayout(): ComputedHubLayout {
+  const length = HUB_Z_START - HUB_Z_END;
+  const zCenter = (HUB_Z_START + HUB_Z_END) / 2;
+
+  return {
+    zStart: HUB_Z_START,
+    zEnd: HUB_Z_END,
+    zCenter,
+    width: HUB_WIDTH,
+    height: HUB_HEIGHT,
+    length,
+    origin: [0, 0, zCenter],
+    dimensions: [HUB_WIDTH, HUB_HEIGHT, length],
+    mapPosition: [...HUB_MAP_POSITION],
+    mapRotationY: 0,
+    cameraPos: [...HUB_CAMERA_POS],
+    cameraLookAt: [...HUB_CAMERA_LOOK_AT],
+  };
+}
+
+function buildExteriorToHubWaypoints(
+  exterior: ComputedExteriorLayout,
+  hub: ComputedHubLayout
+): ComputedCameraWaypoint[] {
+  const thresholdPos: Vec3 = [0, CAMERA_EYE_Y, exterior.facadeZ];
+  const thresholdLookAt: Vec3 = [...hub.mapPosition];
+  const startZ = exterior.cameraStartPos[2];
+  const endZ = hub.cameraPos[2];
+  const zSpan = Math.max(0.0001, startZ - endZ);
+
+  return [
+    {
+      progress: 0,
+      position: [...exterior.cameraStartPos],
+      lookAt: [...exterior.cameraStartLookAt],
+      roomId: 'lobby-hub',
+    },
+    {
+      progress: Math.min(1, Math.max(0, (startZ - thresholdPos[2]) / zSpan)),
+      position: thresholdPos,
+      lookAt: thresholdLookAt,
+      roomId: 'lobby-hub',
+    },
+    {
+      progress: 1,
+      position: [...hub.cameraPos],
+      lookAt: [...hub.cameraLookAt],
+      roomId: 'lobby-hub',
+    },
+  ];
 }
 
 export function computeMuseumLayout(
   rooms: readonly RoomConfig[]
 ): MuseumLayout {
+  const exterior = buildExteriorLayout();
+  const hub = buildHubLayout();
+  const cameraWaypoints = buildExteriorToHubWaypoints(exterior, hub);
+
   if (rooms.length === 0) {
     return {
+      exterior,
+      hub,
+      wings: [],
       rooms: [],
       corridors: [],
       exhibits: [],
       wishlistPortal: null,
-      cameraWaypoints: [],
-      totalLength: 0,
+      cameraWaypoints,
+      totalLength: exterior.length + hub.length,
     };
   }
 
-  const computedRooms: ComputedRoom[] = [];
-  const computedCorridors: ComputedCorridor[] = [];
+  const roomsByFloor = new Map<number, RoomConfig[]>();
+  for (const config of rooms) {
+    const floor = config.floor ?? DEFAULT_FLOOR;
+    const list = roomsByFloor.get(floor);
+    if (list) {
+      list.push(config);
+    } else {
+      roomsByFloor.set(floor, [config]);
+    }
+  }
+
+  const slotPlacementById = new Map<
+    string,
+    { floor: number; centerX: number; floorY: number }
+  >();
+  for (const [floor, floorRooms] of roomsByFloor.entries()) {
+    const count = floorRooms.length;
+    const floorY = (floor - 1) * FLOOR_HEIGHT_STEP;
+
+    for (let slotIdx = 0; slotIdx < count; slotIdx++) {
+      const centerX = (slotIdx - (count - 1) / 2) * WING_X_SPACING;
+      slotPlacementById.set(floorRooms[slotIdx].id, {
+        floor,
+        centerX,
+        floorY,
+      });
+    }
+  }
+
+  const computedWings: ComputedRoom[] = [];
   const allExhibits: ComputedExhibit[] = [];
+  let minZEnd = HUB_Z_END;
 
-  let cursorZ = 0;
+  for (const config of rooms) {
+    const placement = slotPlacementById.get(config.id) ?? {
+      floor: config.floor ?? DEFAULT_FLOOR,
+      centerX: 0,
+      floorY: 0,
+    };
+    const { floor, centerX, floorY } = placement;
 
-  for (let r = 0; r < rooms.length; r++) {
-    const config = rooms[r];
-    const isEmptyFoyer =
-      config.type === 'foyer' && config.exhibits.length === 0;
-    const length = isEmptyFoyer
-      ? FOYER_LENGTH
-      : ENTRY_ZONE_LENGTH +
-        Math.max(1, config.exhibits.length) * BAY_SPACING +
-        EXIT_ZONE_LENGTH;
+    const length =
+      ENTRY_ZONE_LENGTH +
+      Math.max(1, config.exhibits.length) * BAY_SPACING +
+      EXIT_ZONE_LENGTH;
 
-    const zStart = cursorZ;
+    const zStart = WING_Z_START;
     const zEnd = zStart - length;
     const zCenter = (zStart + zEnd) / 2;
-    const wallX = ROOM_WIDTH / 2 - WALL_FRAME_INSET;
+    minZEnd = Math.min(minZEnd, zEnd);
+
+    const cameraStartZ = zStart - Math.min(2.0, ENTRY_ZONE_LENGTH * 0.48);
+    const cameraEndZ = zEnd + Math.min(3.5, EXIT_ZONE_LENGTH * 0.7);
+    const roomCameraZSpan = Math.max(0.0001, cameraStartZ - cameraEndZ);
+
+    const wallOffset = ROOM_WIDTH / 2 - WALL_FRAME_INSET;
+    const frameY = floorY + EXHIBIT_CENTER_Y;
+    const eyeY = floorY + CAMERA_EYE_Y;
 
     const roomExhibits: ComputedExhibit[] = config.exhibits.map((item, i) => {
       const side: WallSide = i % 2 === 0 ? 'left' : 'right';
-      const frameX = side === 'left' ? -wallX : wallX;
+      const frameX =
+        side === 'left' ? centerX - wallOffset : centerX + wallOffset;
       const rotationY = side === 'left' ? Math.PI / 2 : -Math.PI / 2;
-      const exhibitZ = zStart - ENTRY_ZONE_LENGTH - (i + 0.5) * BAY_SPACING;
+      const centerAxisZ =
+        zStart - ENTRY_ZONE_LENGTH - (i + 0.5) * BAY_SPACING;
 
-      const position: Vec3 = [frameX, EXHIBIT_CENTER_Y, exhibitZ];
+      const position: Vec3 = [frameX, frameY, centerAxisZ];
       const rotation: Vec3 = [0, rotationY, 0];
       const dimensions = getFrameDimensions(item.aspectRatio);
       const inwardSign = side === 'left' ? 1 : -1;
@@ -189,17 +362,22 @@ export function computeMuseumLayout(
 
       const cameraPos: Vec3 = [
         frameX + inwardSign * browseDist,
-        CAMERA_EYE_Y,
-        exhibitZ,
+        eyeY,
+        centerAxisZ,
       ];
-      const lookAt: Vec3 = [frameX, EXHIBIT_CENTER_Y, exhibitZ];
+      const lookAt: Vec3 = [frameX, frameY, centerAxisZ];
 
       const inspectCameraPos: Vec3 = [
         frameX + inwardSign * inspectDist,
-        EXHIBIT_CENTER_Y,
-        exhibitZ,
+        frameY,
+        centerAxisZ,
       ];
-      const inspectLookAt: Vec3 = [frameX, EXHIBIT_CENTER_Y, exhibitZ];
+      const inspectLookAt: Vec3 = [frameX, frameY, centerAxisZ];
+
+      const roomProgress = Math.min(
+        1,
+        Math.max(0, (cameraStartZ - centerAxisZ) / roomCameraZSpan)
+      );
 
       return {
         id: item.id,
@@ -207,6 +385,7 @@ export function computeMuseumLayout(
         index: i,
         item,
         side,
+        centerAxisZ,
         position,
         rotationY,
         rotation,
@@ -215,14 +394,25 @@ export function computeMuseumLayout(
         lookAt,
         inspectCameraPos,
         inspectLookAt,
-        scrollProgress: 0,
+        roomProgress,
+        scrollProgress: roomProgress,
       };
     });
 
-    const computedRoom: ComputedRoom = {
+    const entryCameraPos: Vec3 = [centerX, eyeY, cameraStartZ];
+    const entryCameraLookAt: Vec3 = [
+      centerX,
+      floorY + 1.85,
+      zStart - Math.min(length * 0.6, 10.0),
+    ];
+
+    const computedWing: ComputedRoom = {
       id: config.id,
       index: config.index,
       type: config.type,
+      floor,
+      centerX,
+      floorY,
       config,
       zStart,
       zEnd,
@@ -230,234 +420,128 @@ export function computeMuseumLayout(
       length,
       width: ROOM_WIDTH,
       height: ROOM_HEIGHT,
-      origin: [0, 0, zCenter],
+      origin: [centerX, floorY, zCenter],
       dimensions: [ROOM_WIDTH, ROOM_HEIGHT, length],
+      cameraStartZ,
+      cameraEndZ,
+      entryCameraPos,
+      entryCameraLookAt,
       scrollStart: 0,
       scrollEnd: 1,
       exhibits: roomExhibits,
     };
 
-    computedRooms.push(computedRoom);
+    computedWings.push(computedWing);
     allExhibits.push(...roomExhibits);
-
-    if (r < rooms.length - 1) {
-      const nextRoom = rooms[r + 1];
-      const corridorStart = zEnd;
-      const corridorEnd = corridorStart - CORRIDOR_LENGTH;
-      computedCorridors.push({
-        id: `corridor-${config.id}-to-${nextRoom.id}`,
-        fromRoomId: config.id,
-        toRoomId: nextRoom.id,
-        zStart: corridorStart,
-        zEnd: corridorEnd,
-        zCenter: (corridorStart + corridorEnd) / 2,
-        length: CORRIDOR_LENGTH,
-        width: CORRIDOR_WIDTH,
-        height: CORRIDOR_HEIGHT,
-      });
-      cursorZ = corridorEnd;
-    } else {
-      cursorZ = zEnd;
-    }
   }
 
-  const firstRoom = computedRooms[0];
-  const lastRoom = computedRooms[computedRooms.length - 1];
-  const totalLength = Math.abs(lastRoom.zEnd - firstRoom.zStart);
-
-  for (let r = 0; r < computedRooms.length; r++) {
-    const room = computedRooms[r];
-    if (r === 0) {
-      room.scrollStart = 0;
-    } else {
-      const prevCorridor = computedCorridors[r - 1];
-      room.scrollStart =
-        totalLength > 0
-          ? (firstRoom.zStart - prevCorridor.zCenter) / totalLength
-          : 0;
-    }
-
-    if (r === computedRooms.length - 1) {
-      room.scrollEnd = 1;
-    } else {
-      const nextCorridor = computedCorridors[r];
-      room.scrollEnd =
-        totalLength > 0
-          ? (firstRoom.zStart - nextCorridor.zCenter) / totalLength
-          : 1;
-    }
-  }
-
+  const lastWing = computedWings[computedWings.length - 1];
   const wishlistPortal: ComputedWishlistPortal = {
-    roomId: lastRoom.id,
-    wallZ: lastRoom.zEnd,
-    position: [0, 0, lastRoom.zEnd + PORTAL_WALL_OFFSET],
+    roomId: lastWing.id,
+    wallZ: lastWing.zEnd,
+    position: [
+      lastWing.centerX,
+      lastWing.floorY,
+      lastWing.zEnd + PORTAL_WALL_OFFSET,
+    ],
     width: PORTAL_WIDTH,
     height: PORTAL_HEIGHT,
-    cameraPos: [0, CAMERA_EYE_Y, lastRoom.zEnd + PORTAL_CAMERA_OFFSET],
-    lookAt: [0, 1.85, lastRoom.zEnd],
+    cameraPos: [
+      lastWing.centerX,
+      lastWing.floorY + CAMERA_EYE_Y,
+      lastWing.zEnd + PORTAL_CAMERA_OFFSET,
+    ],
+    lookAt: [lastWing.centerX, lastWing.floorY + 1.85, lastWing.zEnd],
   };
 
-  const endZ = wishlistPortal.cameraPos[2];
-  const rawWaypoints: RawWaypoint[] = [];
-
-  for (let r = 0; r < computedRooms.length; r++) {
-    const room = computedRooms[r];
-
-    if (r === 0) {
-      const entryZ = Math.max(endZ + 1.0, room.zStart - 1.5);
-      rawWaypoints.push({
-        position: [0, CAMERA_EYE_Y, entryZ],
-        lookAt: [0, 1.85, room.zStart - Math.min(room.length * 0.85, 9.0)],
-        roomId: room.id,
-      });
-
-      if (room.exhibits.length === 0) {
-        const midZ = room.zCenter;
-        if (midZ > endZ + 1.0 && entryZ - midZ >= 0.75) {
-          rawWaypoints.push({
-            position: [0, CAMERA_EYE_Y, midZ],
-            lookAt: [0, 1.78, room.zEnd - 2.0],
-            roomId: room.id,
-          });
-        }
-      }
-    } else {
-      const wingEntryZ = room.zStart - Math.min(1.8, ENTRY_ZONE_LENGTH * 0.45);
-      if (wingEntryZ > endZ + 0.75) {
-        rawWaypoints.push({
-          position: [0, CAMERA_EYE_Y, wingEntryZ],
-          lookAt: [0, 1.8, room.zStart - Math.min(room.length * 0.65, 10.0)],
-          roomId: room.id,
-        });
-      }
-    }
-
-    for (const exhibit of room.exhibits) {
-      rawWaypoints.push({
-        position: exhibit.cameraPos,
-        lookAt: exhibit.lookAt,
-        roomId: room.id,
-        exhibitId: exhibit.id,
-      });
-    }
-
-    if (r < computedCorridors.length) {
-      const corridor = computedCorridors[r];
-      const nextRoom = computedRooms[r + 1];
-      if (corridor.zCenter > endZ + 0.75) {
-        rawWaypoints.push({
-          position: [0, CAMERA_EYE_Y, corridor.zCenter],
-          lookAt: [0, 1.75, nextRoom.zStart - 6.0],
-          roomId: nextRoom.id,
-        });
-      }
-    }
-  }
-
-  rawWaypoints.push({
-    position: wishlistPortal.cameraPos,
-    lookAt: wishlistPortal.lookAt,
-    roomId: lastRoom.id,
-    isEndAnchor: true,
-  });
-
-  // Ensure strictly decreasing Z ordering so progress is strictly monotonic in [0, 1].
-  const filteredWaypoints: RawWaypoint[] = [];
-  for (const wp of rawWaypoints) {
-    if (filteredWaypoints.length === 0) {
-      filteredWaypoints.push(wp);
-      continue;
-    }
-
-    if (wp.isEndAnchor) {
-      while (
-        filteredWaypoints.length > 1 &&
-        filteredWaypoints[filteredWaypoints.length - 1].position[2] -
-          wp.position[2] <
-          0.5
-      ) {
-        filteredWaypoints.pop();
-      }
-      filteredWaypoints.push(wp);
-      continue;
-    }
-
-    const prevZ = filteredWaypoints[filteredWaypoints.length - 1].position[2];
-    if (prevZ - wp.position[2] >= 0.5 && wp.position[2] - endZ >= 0.5) {
-      filteredWaypoints.push(wp);
-    }
-  }
-
-  const startZ = filteredWaypoints[0].position[2];
-  const lastWpZ = filteredWaypoints[filteredWaypoints.length - 1].position[2];
-  const zSpan = Math.max(0.0001, startZ - lastWpZ);
-
-  const cameraWaypoints: ComputedCameraWaypoint[] = filteredWaypoints.map(
-    (wp, idx) => {
-      let progress = (startZ - wp.position[2]) / zSpan;
-      if (idx === 0) progress = 0;
-      if (idx === filteredWaypoints.length - 1) progress = 1;
-      return {
-        progress,
-        position: wp.position,
-        lookAt: wp.lookAt,
-        roomId: wp.roomId,
-        exhibitId: wp.exhibitId,
-      };
-    }
-  );
-
-  const progressByExhibitId = new Map<string, number>();
-  for (const wp of cameraWaypoints) {
-    if (wp.exhibitId) {
-      progressByExhibitId.set(wp.exhibitId, wp.progress);
-    }
-  }
-  for (const exhibit of allExhibits) {
-    const wpProgress = progressByExhibitId.get(exhibit.id);
-    if (wpProgress !== undefined) {
-      exhibit.scrollProgress = wpProgress;
-    } else {
-      const fallback = (startZ - exhibit.position[2]) / zSpan;
-      exhibit.scrollProgress = Math.min(1, Math.max(0, fallback));
-    }
-  }
-
   return {
-    rooms: computedRooms,
-    corridors: computedCorridors,
+    exterior,
+    hub,
+    wings: computedWings,
+    rooms: computedWings,
+    corridors: [],
     exhibits: allExhibits,
     wishlistPortal,
     cameraWaypoints,
-    totalLength,
+    totalLength: Math.abs(minZEnd - exterior.zStart),
   };
 }
 
 export const MUSEUM_LAYOUT: MuseumLayout = computeMuseumLayout(ROOMS_CONFIG);
 
 export function getComputedRoomById(
-  roomId: string,
+  roomId: string | null | undefined,
   layout: MuseumLayout = MUSEUM_LAYOUT
 ): ComputedRoom | undefined {
-  return layout.rooms.find((room) => room.id === roomId);
+  if (!roomId) return undefined;
+  return layout.wings.find((room) => room.id === roomId);
 }
 
 export function getComputedRoomByScrollProgress(
   progress: number,
   layout: MuseumLayout = MUSEUM_LAYOUT
 ): ComputedRoom | undefined {
-  if (layout.rooms.length === 0) return undefined;
+  if (layout.wings.length === 0) return undefined;
   const clamped = Math.min(1, Math.max(0, progress));
-  const match = layout.rooms.find(
+  const match = layout.wings.find(
     (room) => clamped >= room.scrollStart && clamped <= room.scrollEnd
   );
-  return match ?? layout.rooms[0];
+  return match ?? layout.wings[0];
 }
 
 export function getComputedExhibitById(
-  exhibitId: string,
+  exhibitId: string | null | undefined,
   layout: MuseumLayout = MUSEUM_LAYOUT
 ): ComputedExhibit | undefined {
+  if (!exhibitId) return undefined;
   return layout.exhibits.find((exhibit) => exhibit.id === exhibitId);
+}
+
+export function getRoomAxisZAtProgress(
+  room: ComputedRoom,
+  roomScrollProgress: number
+): number {
+  const clamped = Math.min(1, Math.max(0, roomScrollProgress));
+  return room.cameraStartZ + (room.cameraEndZ - room.cameraStartZ) * clamped;
+}
+
+export function getNearestExhibitInRoom(
+  roomId: string | null | undefined,
+  roomScrollProgress: number,
+  layout: MuseumLayout = MUSEUM_LAYOUT
+): NearestExhibitResult {
+  const room = getComputedRoomById(roomId, layout);
+  if (!room) {
+    return {
+      exhibitId: null,
+      exhibitIndex: null,
+      axisZ: 0,
+    };
+  }
+
+  const axisZ = getRoomAxisZAtProgress(room, roomScrollProgress);
+  let bestExhibit: ComputedExhibit | undefined;
+  let bestDist = Infinity;
+
+  for (const exhibit of room.exhibits) {
+    const dist = Math.abs(axisZ - exhibit.centerAxisZ);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestExhibit = exhibit;
+    }
+  }
+
+  if (bestExhibit && bestDist <= BAY_SPACING * 0.55) {
+    return {
+      exhibitId: bestExhibit.id,
+      exhibitIndex: bestExhibit.index,
+      axisZ,
+    };
+  }
+
+  return {
+    exhibitId: null,
+    exhibitIndex: null,
+    axisZ,
+  };
 }

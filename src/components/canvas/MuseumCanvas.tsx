@@ -11,10 +11,12 @@ import {
 } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
+import { useMuseumStore } from '@/store/useMuseumStore';
 import { CameraRig } from './CameraRig';
 import { Lighting } from './Lighting';
 import { DynamicGalleryWing } from './rooms/DynamicGalleryWing';
-import { RoomEntryFoyer } from './rooms/RoomEntryFoyer';
+import { LobbyHub } from './rooms/LobbyHub';
+import { MuseumExterior } from './rooms/MuseumExterior';
 
 function disposeSceneResources(scene: THREE.Scene) {
   scene.traverse((object) => {
@@ -39,6 +41,11 @@ function disposeSceneResources(scene: THREE.Scene) {
 export function MuseumCanvas() {
   const [contextLost, setContextLost] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const navigationMode = useMuseumStore((state) => state.navigationMode);
+  const activeRoomId = useMuseumStore((state) => state.activeRoomId);
+  const targetRoomId = useMuseumStore((state) => state.targetRoomId);
+
+  const showExteriorAndHub = navigationMode !== 'room';
 
   useEffect(() => {
     return () => {
@@ -107,11 +114,16 @@ export function MuseumCanvas() {
   }
 
   return (
-    <div className="fixed inset-0 z-0 h-screen w-screen bg-[#0E0D0C]">
+    <div className="fixed inset-0 z-0 h-screen w-screen touch-none bg-[#0E0D0C]">
       <Canvas
         shadows="percentage"
         dpr={[1, 1.5]}
-        camera={{ fov: 45, near: 0.1, far: 100, position: [0, 1.72, -1.4] }}
+        camera={{
+          fov: 45,
+          near: 0.1,
+          far: 140,
+          position: MUSEUM_LAYOUT.exterior.cameraStartPos,
+        }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -125,24 +137,23 @@ export function MuseumCanvas() {
         <CameraRig />
 
         <Suspense fallback={null}>
-          {MUSEUM_LAYOUT.rooms.map((room, idx) => {
-            const nextCorridor = MUSEUM_LAYOUT.corridors[idx];
-            if (room.type === 'foyer') {
-              return (
-                <RoomEntryFoyer
-                  key={room.id}
-                  room={room}
-                  nextCorridor={nextCorridor}
-                />
-              );
-            }
+          <group visible={showExteriorAndHub}>
+            <MuseumExterior exterior={MUSEUM_LAYOUT.exterior} />
+            <LobbyHub hub={MUSEUM_LAYOUT.hub} wings={MUSEUM_LAYOUT.wings} />
+          </group>
+          {MUSEUM_LAYOUT.wings.map((room) => {
+            const isWingVisible =
+              navigationMode === 'room'
+                ? room.id === activeRoomId
+                : navigationMode === 'transitioning' &&
+                  (room.id === targetRoomId || room.id === activeRoomId);
             return (
-              <DynamicGalleryWing
-                key={room.id}
-                room={room}
-                nextCorridor={nextCorridor}
-                wishlistPortal={MUSEUM_LAYOUT.wishlistPortal}
-              />
+              <group key={room.id} visible={isWingVisible}>
+                <DynamicGalleryWing
+                  room={room}
+                  wishlistPortal={MUSEUM_LAYOUT.wishlistPortal}
+                />
+              </group>
             );
           })}
         </Suspense>

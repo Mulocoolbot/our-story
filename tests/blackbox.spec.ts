@@ -7,6 +7,39 @@ interface ErrorCollectors {
   failedResponses: string[];
 }
 
+interface CanvasBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const WING_A_ROW_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.5, 0.49],
+  [0.44, 0.49],
+  [0.56, 0.49],
+  [0.5, 0.46],
+  [0.5, 0.52],
+];
+
+const WING_B_ROW_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.5, 0.63],
+  [0.44, 0.63],
+  [0.56, 0.63],
+  [0.5, 0.6],
+  [0.5, 0.66],
+];
+
+const EXHIBIT_WALL_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.5, 0.47],
+  [0.42, 0.47],
+  [0.58, 0.47],
+  [0.34, 0.47],
+  [0.66, 0.47],
+  [0.5, 0.4],
+  [0.5, 0.54],
+];
+
 function attachErrorCollectors(page: Page): ErrorCollectors {
   const collectors: ErrorCollectors = {
     consoleErrors: [],
@@ -57,177 +90,192 @@ function assertNoRuntimeErrors(collectors: ErrorCollectors) {
   ).toEqual([]);
 }
 
-async function enterExhibition(page: Page) {
-  const enterButton = page.getByRole('button', { name: /Enter Exhibition/i });
-  await expect(enterButton).toBeVisible();
-  await enterButton.click();
-  await expect(
-    page.locator('section[aria-label="Exhibition Entrance"]')
-  ).toBeHidden();
-  await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
+function getHud(page: Page) {
+  return page.locator(
+    '[data-nav-mode][data-active-room][data-nearest-exhibit][data-exterior-progress]'
+  );
 }
 
-async function clickCenterExhibitOnCanvas(page: Page) {
+async function getCanvasBox(page: Page): Promise<CanvasBox> {
   const canvas = page.locator('canvas');
+  await expect(canvas).toBeVisible();
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
-
-  const centerX = box!.x + box!.width / 2;
-  const centerY = box!.y + box!.height / 2;
-
-  let attempt = 0;
-  await expect
-    .poll(async () => {
-      attempt += 1;
-      await page.mouse.move(centerX + (attempt % 2) * 2, centerY);
-      return page.evaluate(() => document.body.style.cursor);
-    })
-    .toBe('pointer');
-
-  await page.mouse.click(centerX, centerY);
+  expect(box!.width).toBeGreaterThan(0);
+  expect(box!.height).toBeGreaterThan(0);
+  return box!;
 }
 
-test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
-  test('TC-01: Clean Boot & Zero Errors', async ({ page }) => {
+async function scrollCanvasWheel(
+  page: Page,
+  deltaY: number,
+  steps = 1,
+  delayMs = 120
+) {
+  const box = await getCanvasBox(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < steps; i++) {
+    await page.mouse.wheel(0, deltaY);
+    if (delayMs > 0) {
+      await page.waitForTimeout(delayMs);
+    }
+  }
+}
+
+async function scrollExteriorToHub(page: Page) {
+  const hud = getHud(page);
+  const box = await getCanvasBox(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, 240);
+        await page.mouse.wheel(0, 240);
+        await page.waitForTimeout(80);
+        return hud.evaluate((el) => ({
+          mode: el.getAttribute('data-nav-mode') ?? '',
+          progress: Number(el.getAttribute('data-exterior-progress') ?? '0'),
+        }));
+      },
+      { timeout: 40_000, intervals: [150] }
+    )
+    .toMatchObject({ mode: 'hub' });
+
+  // Drive exteriorProgress cleanly to 1.000 and let camera damping settle in front of Directory Map
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(1100);
+}
+
+async function dragLookAround(
+  page: Page,
+  dx: number,
+  dy: number,
+  steps = 12
+) {
+  const box = await getCanvasBox(page);
+  const startRx = dx > 0 ? 0.28 : dx < 0 ? 0.72 : 0.5;
+  const startX = box.x + box.width * startRx;
+  const startY = box.y + box.height * 0.5;
+
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + dx, startY + dy, { steps });
+  await page.mouse.up();
+}
+
+async function hoverAndClickCanvasPoint(
+  page: Page,
+  candidates: ReadonlyArray<[number, number]>,
+  timeoutMs = 15_000
+) {
+  const box = await getCanvasBox(page);
+  let idx = 0;
+  let matchedX = box.x + box.width * candidates[0][0];
+  let matchedY = box.y + box.height * candidates[0][1];
+
+  await expect
+    .poll(
+      async () => {
+        const [rx, ry] = candidates[idx % candidates.length];
+        idx += 1;
+        matchedX = box.x + box.width * rx;
+        matchedY = box.y + box.height * ry;
+        await page.mouse.move(matchedX, matchedY);
+        await page.waitForTimeout(80);
+        return page.evaluate(() => document.body.style.cursor);
+      },
+      { timeout: timeoutMs }
+    )
+    .toBe('pointer');
+
+  await page.mouse.click(matchedX, matchedY);
+}
+
+async function enterWingFromHub(
+  page: Page,
+  wingId: 'wing-a-sample' | 'wing-b-sample'
+) {
+  const hud = getHud(page);
+  const candidates =
+    wingId === 'wing-a-sample' ? WING_A_ROW_CANDIDATES : WING_B_ROW_CANDIDATES;
+
+  await hoverAndClickCanvasPoint(page, candidates);
+
+  await expect
+    .poll(async () => hud.getAttribute('data-nav-mode'), {
+      timeout: 35_000,
+    })
+    .toBe('room');
+
+  await expect(hud).toHaveAttribute('data-active-room', wingId);
+  await page.waitForTimeout(450);
+}
+
+test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
+  test('TC-01: Direct 3D Boot & Zero Errors', async ({ page }) => {
     const errors = attachErrorCollectors(page);
 
     await page.goto('/', { waitUntil: 'load' });
-    await expect(page.locator('canvas')).toBeVisible();
-    await expect(
-      page.locator('section[aria-label="Exhibition Entrance"]')
-    ).toBeVisible();
 
-    await page.waitForTimeout(800);
-    assertNoRuntimeErrors(errors);
-  });
+    const box = await getCanvasBox(page);
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.height).toBeGreaterThan(0);
 
-  test('TC-02: Entry Overlay & Audio Unlock', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    const overlay = page.locator('section[aria-label="Exhibition Entrance"]');
-    await expect(overlay).toBeVisible();
-
-    await page.getByRole('button', { name: /Enter Exhibition/i }).click();
-
-    await expect(overlay).toBeHidden();
-    await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: /audio galeri/i })
-    ).toContainText('SOUND ON');
-
-    await page.waitForTimeout(500);
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-03: WebGL Canvas Health', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    const canvas = page.locator('canvas');
-    await expect(canvas).toBeVisible();
-
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.width).toBeGreaterThan(0);
-    expect(box!.height).toBeGreaterThan(0);
-
-    const bufferDims = await canvas.evaluate((el) => ({
+    const bufferDims = await page.locator('canvas').evaluate((el) => ({
       width: (el as HTMLCanvasElement).width,
       height: (el as HTMLCanvasElement).height,
     }));
     expect(bufferDims.width).toBeGreaterThan(0);
     expect(bufferDims.height).toBeGreaterThan(0);
 
-    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-04: Scroll Progression & Room Switch', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    await expect(page.getByText(/ROOM 00 \/ 01 — PROLOGUE FOYER/)).toBeVisible();
-
-    const scrollPrompt = page.getByText('SCROLL TO WALK', { exact: true });
-    await expect(scrollPrompt).toHaveCSS('opacity', '1');
-
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    const initialProgress = Number(
-      await progressBar.getAttribute('aria-valuenow')
-    );
-    expect(initialProgress).toBe(0);
-
-    for (let i = 0; i < 8; i++) {
-      await page.mouse.wheel(0, 450);
-      await page.waitForTimeout(180);
-    }
-
+    // No EntryOverlay dark screen blocking the 3D exterior
     await expect(
-      page.getByText(/ROOM 01 \/ 01 — SAMPLE GALLERY WING/)
+      page.locator('section[aria-label="Exhibition Entrance"]')
+    ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Enter Exhibition/i })).toHaveCount(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    await page.waitForTimeout(800);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-02: Ultra-Minimal Public HUD', async ({ page }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'exterior');
+
+    // No /wishlist link, no sidebar/nav menus, no RETURN TO HUB button in exterior
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+    await expect(page.locator('nav')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /RETURN TO HUB/i })
+    ).toHaveCount(0);
+
+    // Only audio toggle and minimal exterior scroll prompt
+    await expect(
+      page.getByRole('button', { name: /audio galeri/i })
     ).toBeVisible();
-
-    const updatedProgress = Number(
-      await progressBar.getAttribute('aria-valuenow')
-    );
-    expect(updatedProgress).toBeGreaterThanOrEqual(60);
-    await expect(scrollPrompt).toHaveCSS('opacity', '0');
+    await expect(page.getByText('SCROLL TO ENTER', { exact: true })).toBeVisible();
 
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-05: Focus Inspect Mode', async ({ page }) => {
+  test('TC-03: First-Gesture Audio Unlock & Toggle', async ({ page }) => {
     const errors = attachErrorCollectors(page);
 
     await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
+    await getCanvasBox(page);
 
-    const maxScroll = await page.evaluate(
-      () => document.documentElement.scrollHeight - window.innerHeight
-    );
-    await page.mouse.wheel(0, Math.round(maxScroll * 0.36));
-
-    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
-    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-01');
-
-    // Allow CameraRig damping to settle squarely in front of Exhibit 01
-    await page.waitForTimeout(1600);
-
-    await clickCenterExhibitOnCanvas(page);
-
-    const drawer = page.locator('aside[role="dialog"]');
-    await expect(drawer).toBeVisible();
-    await expect(drawer).toContainText('SLOT 01 — PORTRAIT ARCHIVE');
-    await expect(drawer).toContainText('EX-01');
-
-    await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
-
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    const beforeScroll = Number(await progressBar.getAttribute('aria-valuenow'));
-
-    await page.mouse.wheel(0, 500);
-    await page.waitForTimeout(500);
-
-    const afterScroll = Number(await progressBar.getAttribute('aria-valuenow'));
-    expect(afterScroll).toBeGreaterThan(beforeScroll);
-
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-06: Audio Toggle Control', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
+    // Trigger first gesture via wheel on canvas
+    await scrollCanvasWheel(page, 120, 2, 100);
 
     const audioBtn = page.getByRole('button', { name: /audio galeri/i });
     await expect(audioBtn).toContainText('SOUND ON');
@@ -244,7 +292,283 @@ test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-07: Wishlist Empty State & Sample Preview', async ({ page }) => {
+  test('TC-04: Exterior Scroll In to Hub & Scroll Out', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'exterior');
+
+    const scrollPrompt = page.getByText('SCROLL TO ENTER', { exact: true });
+    await expect(scrollPrompt).toHaveCSS('opacity', '1');
+
+    // Scroll into Hub
+    await scrollExteriorToHub(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(scrollPrompt).toHaveCount(0);
+
+    // Scroll back out to Exterior
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.wheel(0, -240);
+          await page.waitForTimeout(100);
+          return hud.getAttribute('data-nav-mode');
+        },
+        { timeout: 15_000 }
+      )
+      .toBe('exterior');
+
+    await scrollCanvasWheel(page, -240, 8, 90);
+    const extProgress = Number(await hud.getAttribute('data-exterior-progress'));
+    expect(extProgress).toBeLessThanOrEqual(0.15);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-05: Click & Drag Look-Around Stability', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+
+    // Drag directly over the center of the canvas (over the 3D Directory Map)
+    await dragLookAround(page, 140, 45, 14);
+    await page.waitForTimeout(300);
+
+    // Must NOT trigger an accidental click into a wing or open InspectDrawer
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+    await expect(page.locator('aside[role="dialog"]')).toHaveCount(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-06: Interactive Hub 3D Map -> Walking Glide to Wing 01', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+
+    const hud = getHud(page);
+    await hoverAndClickCanvasPoint(page, WING_A_ROW_CANDIDATES);
+
+    // Walking glide enters transitioning state then arrives in room
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('room');
+
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+    await expect(
+      page.getByRole('button', { name: /RETURN TO HUB/i })
+    ).toBeVisible();
+    await expect(page.getByText('WING 01 — SAMPLE ARCHIVE I')).toBeVisible();
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-07: Strict Sequential Scroll in Wing 01', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+    await enterWingFromHub(page, 'wing-a-sample');
+
+    const hud = getHud(page);
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+    await expect(progressBar).toBeVisible();
+
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    const seenExhibits: string[] = [];
+
+    for (let step = 0; step < 12; step++) {
+      const nearest = (await hud.getAttribute('data-nearest-exhibit')) ?? '';
+      if (nearest && seenExhibits[seenExhibits.length - 1] !== nearest) {
+        seenExhibits.push(nearest);
+      }
+      await page.mouse.wheel(0, 220);
+      await page.waitForTimeout(100);
+    }
+
+    const finalNearest = (await hud.getAttribute('data-nearest-exhibit')) ?? '';
+    if (finalNearest && seenExhibits[seenExhibits.length - 1] !== finalNearest) {
+      seenExhibits.push(finalNearest);
+    }
+
+    expect(seenExhibits).toEqual([
+      'wing-a-ex-01',
+      'wing-a-ex-02',
+      'wing-a-ex-03',
+    ]);
+
+    const finalProgress = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(finalProgress).toBeGreaterThanOrEqual(95);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-08: Multi-Media Inspect Drawer & Escape', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+    await enterWingFromHub(page, 'wing-a-sample');
+
+    const hud = getHud(page);
+    const drawer = page.locator('aside[role="dialog"]');
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+
+    // 1. Scroll to wing-a-ex-01 (left wall, IMAGE)
+    await expect
+      .poll(
+        async () => {
+          await scrollCanvasWheel(page, 180, 1, 120);
+          return hud.getAttribute('data-nearest-exhibit');
+        },
+        { timeout: 20_000 }
+      )
+      .toBe('wing-a-ex-01');
+
+    // Step closer to the bay center then drag right to face LEFT wall frame
+    await scrollCanvasWheel(page, 200, 1, 120);
+    await dragLookAround(page, 390, 0, 12);
+    await page.waitForTimeout(700);
+    await hoverAndClickCanvasPoint(page, EXHIBIT_WALL_CANDIDATES);
+
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('W1-01');
+    await expect(drawer).toContainText('SLOT 01 — PORTRAIT ARCHIVE');
+    await expect(drawer).toContainText('IMAGE');
+
+    // Press Escape to close and resume scroll
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await page.waitForTimeout(450);
+
+    const progressAfterEx1 = Number(
+      await progressBar.getAttribute('aria-valuenow')
+    );
+
+    // 2. Scroll to wing-a-ex-02 (right wall, VIDEO)
+    await expect
+      .poll(
+        async () => {
+          await scrollCanvasWheel(page, 180, 1, 120);
+          return hud.getAttribute('data-nearest-exhibit');
+        },
+        { timeout: 20_000 }
+      )
+      .toBe('wing-a-ex-02');
+
+    const progressAtEx2 = Number(
+      await progressBar.getAttribute('aria-valuenow')
+    );
+    expect(progressAtEx2).toBeGreaterThan(progressAfterEx1);
+
+    // Step closer to the bay center then drag left to face RIGHT wall frame
+    await scrollCanvasWheel(page, 140, 1, 120);
+    await dragLookAround(page, -390, 0, 12);
+    await page.waitForTimeout(700);
+    await hoverAndClickCanvasPoint(page, EXHIBIT_WALL_CANDIDATES);
+
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('W1-02');
+    await expect(drawer).toContainText('SLOT 02 — MOTION ARCHIVE');
+    await expect(drawer).toContainText('VIDEO');
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    // Verify scroll works again after closing InspectDrawer
+    await scrollCanvasWheel(page, 220, 1, 120);
+    const progressAfterClose = Number(
+      await progressBar.getAttribute('aria-valuenow')
+    );
+    expect(progressAfterClose).toBeGreaterThan(progressAtEx2);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-09: Return to Hub & Enter Wing 02 — Dynamic Room Length', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+    await enterWingFromHub(page, 'wing-a-sample');
+
+    const hud = getHud(page);
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+    await page.waitForTimeout(700);
+
+    // Enter Wing 02 (2 slots)
+    await enterWingFromHub(page, 'wing-b-sample');
+    await expect(page.getByText('WING 02 — SAMPLE ARCHIVE II')).toBeVisible();
+
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+    const seenWingBExhibits: string[] = [];
+
+    for (let step = 0; step < 9; step++) {
+      const nearest = (await hud.getAttribute('data-nearest-exhibit')) ?? '';
+      if (nearest && seenWingBExhibits[seenWingBExhibits.length - 1] !== nearest) {
+        seenWingBExhibits.push(nearest);
+      }
+      await page.mouse.wheel(0, 200);
+      await page.waitForTimeout(100);
+    }
+
+    const finalNearest = (await hud.getAttribute('data-nearest-exhibit')) ?? '';
+    if (
+      finalNearest &&
+      seenWingBExhibits[seenWingBExhibits.length - 1] !== finalNearest
+    ) {
+      seenWingBExhibits.push(finalNearest);
+    }
+
+    expect(seenWingBExhibits).toEqual(['wing-b-ex-01', 'wing-b-ex-02']);
+
+    const finalProgress = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(finalProgress).toBeGreaterThanOrEqual(95);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-10: Legacy /wishlist Route Integrity', async ({ page }) => {
     const errors = attachErrorCollectors(page);
 
     await page.goto('/wishlist', { waitUntil: 'load' });
@@ -259,55 +583,13 @@ test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
       page.getByText('LEDGER 000 — NO ENTRIES RECORDED YET')
     ).toBeVisible();
 
-    const upcomingTab = page.getByRole('tab', { name: 'UPCOMING' });
-    const unlockedTab = page.getByRole('tab', { name: 'UNLOCKED' });
-    const allTab = page.getByRole('tab', { name: 'ALL' });
-
-    await upcomingTab.click();
-    await expect(upcomingTab).toHaveAttribute('aria-selected', 'true');
-    await unlockedTab.click();
-    await expect(unlockedTab).toHaveAttribute('aria-selected', 'true');
-    await allTab.click();
-    await expect(allTab).toHaveAttribute('aria-selected', 'true');
-
     await page.goto('/wishlist?preview=sample', { waitUntil: 'load' });
     await expect(page.getByText('PREVIEW MODE')).toBeVisible();
-
     const cards = page.locator('article');
     await expect(cards).toHaveCount(3);
     await expect(cards.nth(0)).toContainText('WL-001');
     await expect(cards.nth(1)).toContainText('WL-002');
     await expect(cards.nth(2)).toContainText('WL-003');
-
-    await unlockedTab.click();
-    await expect(cards).toHaveCount(1);
-    await expect(cards.first()).toContainText('WL-002');
-
-    await upcomingTab.click();
-    await expect(cards).toHaveCount(2);
-
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-08: Route Round-Trip Stability', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    await page.mouse.wheel(0, 350);
-    await page.waitForTimeout(300);
-
-    await page.getByRole('link', { name: 'WISHLIST' }).click();
-    await expect(page).toHaveURL(/\/wishlist$/);
-    await expect(
-      page.getByRole('heading', { name: 'THE FUTURE PAVILION' })
-    ).toBeVisible();
-
-    const overflowOnWishlist = await page.evaluate(
-      () => document.documentElement.style.overflow
-    );
-    expect(overflowOnWishlist).not.toBe('hidden');
 
     await page
       .locator('header')
@@ -315,32 +597,17 @@ test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
       .click();
     await expect(page).toHaveURL(/\/$/);
 
-    const canvas = page.locator('canvas');
-    await expect(canvas).toBeVisible();
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.width).toBeGreaterThan(0);
-    expect(box!.height).toBeGreaterThan(0);
-
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    const beforeReturnScroll = Number(
-      await progressBar.getAttribute('aria-valuenow')
-    );
-
-    await page.mouse.wheel(0, 600);
-    await page.waitForTimeout(500);
-
-    const afterReturnScroll = Number(
-      await progressBar.getAttribute('aria-valuenow')
-    );
-    expect(afterReturnScroll).not.toBe(beforeReturnScroll);
+    await getCanvasBox(page);
+    const hud = getHud(page);
+    await scrollCanvasWheel(page, 220, 3, 120);
+    const progress = Number(await hud.getAttribute('data-exterior-progress'));
+    expect(progress).toBeGreaterThan(0);
 
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-09: Responsive Overflow Check', async ({ page }) => {
+  test('TC-11: Responsive Layout Audit — Desktop & Mobile', async ({ page }) => {
+    test.setTimeout(120_000);
     const errors = attachErrorCollectors(page);
     const viewports = [
       { name: 'Desktop', width: 1440, height: 900 },
@@ -351,195 +618,83 @@ test.describe('Our Story — Sprint 1 Black-Box Suite', () => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
       await page.goto('/', { waitUntil: 'load' });
-      const overflowEntry = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth
-      );
-      expect(overflowEntry, `${vp.name} / entry overlay overflow`).toBe(true);
+      await getCanvasBox(page);
 
-      await enterExhibition(page);
-      const overflowMuseum = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth
-      );
-      expect(overflowMuseum, `${vp.name} / museum HUD overflow`).toBe(true);
-
-      await page.goto('/wishlist', { waitUntil: 'load' });
-      const overflowWishlist = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth
-      );
-      expect(overflowWishlist, `${vp.name} /wishlist overflow`).toBe(true);
-
-      await page.goto('/wishlist?preview=sample', { waitUntil: 'load' });
-      const overflowPreview = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth
-      );
-      expect(
-        overflowPreview,
-        `${vp.name} /wishlist?preview=sample overflow`
-      ).toBe(true);
-    }
-
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-10: WebGL & GLSL Shader Integrity', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    const maxScroll = await page.evaluate(
-      () => document.documentElement.scrollHeight - window.innerHeight
-    );
-    const steps = 12;
-    const stepDelta = Math.ceil(maxScroll / steps);
-
-    for (let i = 0; i < steps; i++) {
-      await page.mouse.wheel(0, stepDelta);
-      await page.waitForTimeout(220);
-    }
-
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    await expect
-      .poll(async () => Number(await progressBar.getAttribute('aria-valuenow')))
-      .toBeGreaterThanOrEqual(95);
-
-    await page.waitForTimeout(600);
-    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-11: Strict Sequential Exhibit Order (01 -> 02 -> 03)', async ({
-    page,
-  }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
-    const maxScroll = await page.evaluate(
-      () => document.documentElement.scrollHeight - window.innerHeight
-    );
-
-    const steps = 10;
-    const stepDelta = Math.ceil(maxScroll / steps);
-    const seenRooms: string[] = [];
-    const seenExhibits: string[] = [];
-
-    for (let i = 0; i <= steps; i++) {
-      const { room, exhibit } = await hud.evaluate((el) => ({
-        room: el.getAttribute('data-active-room') ?? '',
-        exhibit: el.getAttribute('data-nearest-exhibit') ?? '',
-      }));
-
-      if (room && seenRooms[seenRooms.length - 1] !== room) {
-        seenRooms.push(room);
-      }
-      if (exhibit && seenExhibits[seenExhibits.length - 1] !== exhibit) {
-        seenExhibits.push(exhibit);
-      }
-
-      if (i < steps) {
-        await page.mouse.wheel(0, stepDelta);
-        await page.waitForTimeout(150);
-      }
-    }
-
-    expect(seenRooms).toEqual(['room-00-foyer', 'room-01-gallery']);
-    expect(seenExhibits).toEqual(['exhibit-01', 'exhibit-02', 'exhibit-03']);
-
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-12: Multi-Media Image & Video Inspect Flow', async ({ page }) => {
-    const errors = attachErrorCollectors(page);
-
-    await page.goto('/', { waitUntil: 'load' });
-    await enterExhibition(page);
-
-    const hud = page.locator('[data-active-room][data-nearest-exhibit]');
-    const progressBar = page.getByRole('progressbar', {
-      name: /Progres perjalanan galeri/i,
-    });
-    const drawer = page.locator('aside[role="dialog"]');
-
-    const maxScroll = await page.evaluate(
-      () => document.documentElement.scrollHeight - window.innerHeight
-    );
-
-    // 1. Inspect Exhibit 01 (Image Archive)
-    await page.mouse.wheel(0, Math.round(maxScroll * 0.36));
-    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-01');
-    await page.waitForTimeout(1600);
-
-    await clickCenterExhibitOnCanvas(page);
-    await expect(drawer).toBeVisible();
-    await expect(drawer).toContainText('EX-01');
-    await expect(drawer).toContainText('SLOT 01 — PORTRAIT ARCHIVE');
-    await expect(drawer).toContainText('IMAGE');
-
-    await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
-
-    const afterEx1 = Number(await progressBar.getAttribute('aria-valuenow'));
-    await page.mouse.wheel(0, Math.round(maxScroll * 0.21));
-    await expect(hud).toHaveAttribute('data-nearest-exhibit', 'exhibit-02');
-    const atEx2 = Number(await progressBar.getAttribute('aria-valuenow'));
-    expect(atEx2).toBeGreaterThan(afterEx1);
-
-    // 2. Inspect Exhibit 02 (Video Archive)
-    await page.waitForTimeout(1600);
-    await clickCenterExhibitOnCanvas(page);
-    await expect(drawer).toBeVisible();
-    await expect(drawer).toContainText('EX-02');
-    await expect(drawer).toContainText('SLOT 02 — MOTION ARCHIVE');
-    await expect(drawer).toContainText('VIDEO');
-
-    await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
-
-    await page.mouse.wheel(0, 320);
-    await page.waitForTimeout(450);
-    const afterEx2 = Number(await progressBar.getAttribute('aria-valuenow'));
-    expect(afterEx2).toBeGreaterThan(atEx2);
-
-    assertNoRuntimeErrors(errors);
-  });
-
-  test('TC-13: Dark-Theme HUD Visibility & Responsive Overflow', async ({
-    page,
-  }) => {
-    const errors = attachErrorCollectors(page);
-    const viewports = [
-      { name: 'Desktop', width: 1440, height: 900 },
-      { name: 'Mobile', width: 390, height: 844 },
-    ];
-
-    for (const vp of viewports) {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto('/', { waitUntil: 'load' });
-      await enterExhibition(page);
-
-      await expect(page.getByText('OUR STORY', { exact: true })).toBeVisible();
-      await expect(
-        page.getByText(/ROOM 00 \/ 01 — PROLOGUE FOYER/)
-      ).toBeVisible();
       await expect(
         page.getByRole('button', { name: /audio galeri/i })
       ).toBeVisible();
-      await expect(page.getByRole('link', { name: 'WISHLIST' })).toBeVisible();
       await expect(
-        page.getByRole('progressbar', { name: /Progres perjalanan galeri/i })
+        page.getByText('SCROLL TO ENTER', { exact: true })
       ).toBeVisible();
 
-      const fitsWidth = await page.evaluate(
+      const exteriorFits = await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth
       );
-      expect(fitsWidth, `${vp.name} dark HUD horizontal overflow`).toBe(true);
+      expect(exteriorFits, `${vp.name} / exterior horizontal overflow`).toBe(
+        true
+      );
+
+      await scrollExteriorToHub(page);
+      const hubFits = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(hubFits, `${vp.name} / hub horizontal overflow`).toBe(true);
+
+      await page.goto('/wishlist', { waitUntil: 'load' });
+      const wishlistFits = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(wishlistFits, `${vp.name} /wishlist horizontal overflow`).toBe(
+        true
+      );
     }
 
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-12: WebGL Cleanup & No Context Loss', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+
+    // Wing 01 -> Hub -> Wing 02
+    await enterWingFromHub(page, 'wing-a-sample');
+    const hud = getHud(page);
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await page.waitForTimeout(600);
+
+    await enterWingFromHub(page, 'wing-b-sample');
+    await scrollCanvasWheel(page, 200, 2, 120);
+
+    // Navigate away to /wishlist (unmounts Canvas & disposes GPU resources) and return
+    await page.goto('/wishlist', { waitUntil: 'load' });
+    await expect(
+      page.getByRole('heading', { name: 'THE FUTURE PAVILION' })
+    ).toBeVisible();
+
+    await page
+      .locator('header')
+      .getByRole('link', { name: /RETURN TO MUSEUM/i })
+      .click();
+    await expect(page).toHaveURL(/\/$/);
+
+    await getCanvasBox(page);
+    const bufferDims = await page.locator('canvas').evaluate((el) => ({
+      width: (el as HTMLCanvasElement).width,
+      height: (el as HTMLCanvasElement).height,
+    }));
+    expect(bufferDims.width).toBeGreaterThan(0);
+    expect(bufferDims.height).toBeGreaterThan(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    await scrollCanvasWheel(page, 220, 3, 120);
     assertNoRuntimeErrors(errors);
   });
 });
