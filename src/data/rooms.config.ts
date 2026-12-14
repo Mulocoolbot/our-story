@@ -10,6 +10,7 @@ export const DEFAULT_FLOOR = 1;
 
 export interface ExhibitItem {
   id: string;
+  roomId?: string;
   code: string;
   title: string;
   dateLabel: string;
@@ -19,6 +20,8 @@ export interface ExhibitItem {
   aspectRatio: ExhibitAspectRatio;
   src?: string;
   posterUrl?: string;
+  storagePublicId?: string;
+  sortOrder?: number;
 }
 
 export interface RoomConfig {
@@ -32,6 +35,7 @@ export interface RoomConfig {
   locationTag: string;
   dateRange: string;
   themeMood: RoomThemeMood;
+  sortOrder?: number;
   exhibits: ExhibitItem[];
 }
 

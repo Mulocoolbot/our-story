@@ -308,9 +308,10 @@ export function sampleTransitionPose(
 export function getExhibitFocusPose(
   exhibitId: string,
   outPosition: THREE.Vector3,
-  outLookAt: THREE.Vector3
+  outLookAt: THREE.Vector3,
+  layout: MuseumLayout = MUSEUM_LAYOUT
 ): boolean {
-  const exhibit = getComputedExhibitById(exhibitId);
+  const exhibit = getComputedExhibitById(exhibitId, layout);
   if (!exhibit) return false;
   outPosition.set(...exhibit.inspectCameraPos);
   outLookAt.set(...exhibit.inspectLookAt);

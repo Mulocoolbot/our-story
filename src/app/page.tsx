@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
+import { CuratorSidebar } from '@/components/curator/CuratorSidebar';
 import { InspectDrawer } from '@/components/hud/InspectDrawer';
 import { MuseumHUD } from '@/components/hud/MuseumHUD';
 import { audioManager } from '@/lib/audioManager';
@@ -30,6 +31,17 @@ export default function HomePage() {
   const setInspectedExhibitId = useMuseumStore(
     (state) => state.setInspectedExhibitId
   );
+  const hydrateMuseumData = useMuseumStore(
+    (state) => state.hydrateMuseumData
+  );
+  const hydrateCuratorSession = useMuseumStore(
+    (state) => state.hydrateCuratorSession
+  );
+
+  useEffect(() => {
+    void hydrateMuseumData();
+    void hydrateCuratorSession();
+  }, [hydrateMuseumData, hydrateCuratorSession]);
 
   useEffect(() => {
     const disarmAudio = audioManager.armAutoUnlock((ready) => {
@@ -50,6 +62,7 @@ export default function HomePage() {
       <MuseumCanvas />
       <MuseumHUD />
       <InspectDrawer />
+      <CuratorSidebar />
     </main>
   );
 }

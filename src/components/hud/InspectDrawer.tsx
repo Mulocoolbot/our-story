@@ -1,13 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import Image from 'next/image';
 import { Film, Image as ImageIcon, Play, X } from 'lucide-react';
-import { getExhibitById } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 export function InspectDrawer() {
+  const rooms = useMuseumStore((state) => state.rooms);
   const inspectedExhibitId = useMuseumStore(
     (state) => state.inspectedExhibitId
   );
@@ -16,7 +15,9 @@ export function InspectDrawer() {
   );
 
   const exhibit = inspectedExhibitId
-    ? getExhibitById(inspectedExhibitId)
+    ? rooms
+        .flatMap((room) => room.exhibits)
+        .find((item) => item.id === inspectedExhibitId)
     : undefined;
 
   useEffect(() => {
@@ -48,6 +49,7 @@ export function InspectDrawer() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="exhibit-plaque-title"
+      onWheel={(event) => event.stopPropagation()}
       className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col justify-between overflow-y-auto border-l border-[#A68A64]/30 bg-[#141312]/92 p-6 text-[#F4F2EE] backdrop-blur-md md:p-8"
     >
       <div>
@@ -90,20 +92,15 @@ export function InspectDrawer() {
                 poster={exhibit.posterUrl}
                 controls
                 playsInline
-                muted
-                loop
-                className="h-full w-full object-cover"
+                className="h-full w-full bg-[#0E0D0C] object-contain"
               />
             ) : (
-              <div className="relative h-full w-full">
-                <Image
-                  src={exhibit.src}
-                  alt={exhibit.title}
-                  fill
-                  unoptimized
-                  className="object-cover"
-                />
-              </div>
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={exhibit.src}
+                alt={exhibit.title}
+                className="h-full w-full bg-[#0E0D0C] object-contain"
+              />
             )
           ) : isVideo ? (
             <div className="flex h-full w-full flex-col justify-between p-5">

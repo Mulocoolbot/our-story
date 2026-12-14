@@ -12,7 +12,7 @@ import {
   sampleRoomWalkPose,
   sampleTransitionPose,
 } from '@/lib/cameraPath';
-import { MUSEUM_LAYOUT, getComputedRoomById } from '@/lib/roomLayout';
+import { getComputedRoomById } from '@/lib/roomLayout';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 const ROOM_MAX_YAW = 1.35;
@@ -79,11 +79,12 @@ export function CameraRig() {
   const returnBlendRemainingRef = useRef(0);
 
   useEffect(() => {
-    const { exteriorProgress } = useMuseumStore.getState();
+    const { exteriorProgress, layout } = useMuseumStore.getState();
     sampleExteriorToHubPose(
       exteriorProgress,
       basePositionRef.current,
-      baseLookAtRef.current
+      baseLookAtRef.current,
+      layout
     );
     smoothedPositionRef.current.copy(basePositionRef.current);
     smoothedLookAtRef.current.copy(baseLookAtRef.current);
@@ -202,7 +203,7 @@ export function CameraRig() {
       if (deltaY === 0) return;
 
       if (state.navigationMode === 'room' && state.activeRoomId) {
-        const room = getComputedRoomById(state.activeRoomId, MUSEUM_LAYOUT);
+        const room = getComputedRoomById(state.activeRoomId, state.layout);
         const span = room
           ? Math.max(8, Math.abs(room.cameraStartZ - room.cameraEndZ))
           : DEFAULT_WALK_SPAN;
@@ -252,6 +253,7 @@ export function CameraRig() {
     const safeDelta = Math.min(delta, 0.25);
     const store = useMuseumStore.getState();
     const {
+      layout,
       navigationMode,
       activeRoomId,
       targetRoomId,
@@ -279,12 +281,12 @@ export function CameraRig() {
         existing.roomId !== targetRoomId
       ) {
         if (targetRoomId) {
-          const targetRoom = getComputedRoomById(targetRoomId, MUSEUM_LAYOUT);
+          const targetRoom = getComputedRoomById(targetRoomId, layout);
           if (targetRoom) {
             transitionRef.current = {
               kind: 'enter-room',
               roomId: targetRoom.id,
-              path: buildHubToRoomPath(targetRoom, MUSEUM_LAYOUT),
+              path: buildHubToRoomPath(targetRoom, layout),
               elapsed: 0,
             };
           } else {
@@ -292,14 +294,14 @@ export function CameraRig() {
             return;
           }
         } else {
-          const currentRoom = getComputedRoomById(activeRoomId, MUSEUM_LAYOUT);
+          const currentRoom = getComputedRoomById(activeRoomId, layout);
           transitionRef.current = {
             kind: 'return-hub',
             roomId: null,
             path: buildRoomToHubPath(
               currentRoom,
               smoothedPositionRef.current,
-              MUSEUM_LAYOUT
+              layout
             ),
             elapsed: 0,
           };
@@ -340,7 +342,8 @@ export function CameraRig() {
         getExhibitFocusPose(
           inspectedExhibitId,
           basePositionRef.current,
-          baseLookAtRef.current
+          baseLookAtRef.current,
+          layout
         );
 
       if (wasInspectingRef.current && !isInspecting) {
@@ -358,14 +361,14 @@ export function CameraRig() {
             roomScrollProgress,
             basePositionRef.current,
             baseLookAtRef.current,
-            MUSEUM_LAYOUT
+            layout
           );
           if (!sampled) {
             sampleExteriorToHubPose(
               exteriorProgress,
               basePositionRef.current,
               baseLookAtRef.current,
-              MUSEUM_LAYOUT
+              layout
             );
           }
         } else {
@@ -373,7 +376,7 @@ export function CameraRig() {
             exteriorProgress,
             basePositionRef.current,
             baseLookAtRef.current,
-            MUSEUM_LAYOUT
+            layout
           );
           targetYawRef.current = THREE.MathUtils.clamp(
             targetYawRef.current,

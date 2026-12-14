@@ -1,15 +1,32 @@
 import { create } from 'zustand';
+import { ROOMS_CONFIG, type RoomConfig } from '@/data/rooms.config';
 import {
   MUSEUM_LAYOUT,
+  type MuseumLayout,
+  computeMuseumLayout,
+  getComputedExhibitById,
   getComputedRoomById,
   getNearestExhibitInRoom,
 } from '@/lib/roomLayout';
 
 export type NavigationMode = 'exterior' | 'hub' | 'transitioning' | 'room';
+export type MuseumDataSource = 'sandbox' | 'database';
+
+export interface CuratorProfile {
+  id: string;
+  email: string;
+  displayName: string;
+}
 
 const HUB_ARRIVAL_THRESHOLD = 0.92;
 
 export interface MuseumState {
+  rooms: RoomConfig[];
+  layout: MuseumLayout;
+  dataSource: MuseumDataSource;
+  curator: CuratorProfile | null;
+  isSidebarOpen: boolean;
+
   navigationMode: NavigationMode;
   activeRoomId: string | null;
   targetRoomId: string | null;
@@ -25,6 +42,12 @@ export interface MuseumState {
   // Legacy Sprint 1 fields retained until HUD & Canvas integration steps complete
   hasEntered: boolean;
   scrollProgress: number;
+
+  setCurator: (curator: CuratorProfile | null) => void;
+  setSidebarOpen: (open: boolean) => void;
+  toggleSidebar: () => void;
+  hydrateMuseumData: () => Promise<void>;
+  hydrateCuratorSession: () => Promise<void>;
 
   setNavigationMode: (mode: NavigationMode) => void;
   setExteriorProgress: (progress: number) => void;
@@ -44,8 +67,31 @@ export interface MuseumState {
   setScrollProgress: (progress: number) => void;
 }
 
+interface MuseumApiResponse {
+  source?: unknown;
+  rooms?: unknown;
+}
+
+interface AuthMeApiResponse {
+  authenticated?: unknown;
+  curator?: unknown;
+}
+
 function clampUnit(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+function isValidCuratorProfile(value: unknown): value is CuratorProfile {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' &&
+    record.id.length > 0 &&
+    typeof record.email === 'string' &&
+    record.email.length > 0 &&
+    typeof record.displayName === 'string' &&
+    record.displayName.length > 0
+  );
 }
 
 function computeExteriorProgressPatch(
@@ -90,7 +136,7 @@ function computeRoomScrollPatch(
   const nearest = getNearestExhibitInRoom(
     state.activeRoomId,
     clamped,
-    MUSEUM_LAYOUT
+    state.layout
   );
 
   if (
@@ -110,7 +156,13 @@ function computeRoomScrollPatch(
   };
 }
 
-export const useMuseumStore = create<MuseumState>((set) => ({
+export const useMuseumStore = create<MuseumState>((set, get) => ({
+  rooms: ROOMS_CONFIG,
+  layout: MUSEUM_LAYOUT,
+  dataSource: 'sandbox',
+  curator: null,
+  isSidebarOpen: false,
+
   navigationMode: 'exterior',
   activeRoomId: null,
   targetRoomId: null,
@@ -125,6 +177,113 @@ export const useMuseumStore = create<MuseumState>((set) => ({
   hasEntered: false,
   scrollProgress: 0,
 
+  setCurator: (curator: CuratorProfile | null) =>
+    set((state) => ({
+      curator,
+      isSidebarOpen: curator ? state.isSidebarOpen : false,
+    })),
+
+  setSidebarOpen: (open: boolean) =>
+    set((state) => ({
+      isSidebarOpen: state.curator ? open : false,
+    })),
+
+  toggleSidebar: () =>
+    set((state) => ({
+      isSidebarOpen: state.curator ? !state.isSidebarOpen : false,
+    })),
+
+  hydrateMuseumData: async () => {
+    try {
+      const response = await fetch('/api/museum', { cache: 'no-store' });
+      if (!response.ok) return;
+
+      const data = (await response.json()) as MuseumApiResponse;
+      if (
+        (data.source !== 'sandbox' && data.source !== 'database') ||
+        !Array.isArray(data.rooms)
+      ) {
+        return;
+      }
+
+      const current = get();
+      if (
+        data.source === 'sandbox' &&
+        current.dataSource === 'sandbox' &&
+        current.rooms === ROOMS_CONFIG
+      ) {
+        return;
+      }
+
+      const nextRooms = data.rooms as RoomConfig[];
+      const nextLayout = computeMuseumLayout(nextRooms);
+
+      set((state) => {
+        const activeRoomValid =
+          !state.activeRoomId ||
+          Boolean(getComputedRoomById(state.activeRoomId, nextLayout));
+        const targetRoomValid =
+          !state.targetRoomId ||
+          Boolean(getComputedRoomById(state.targetRoomId, nextLayout));
+        const inspectedValid =
+          !state.inspectedExhibitId ||
+          Boolean(getComputedExhibitById(state.inspectedExhibitId, nextLayout));
+
+        const patch: Partial<MuseumState> = {
+          rooms: nextRooms,
+          layout: nextLayout,
+          dataSource: data.source as MuseumDataSource,
+        };
+
+        if (!inspectedValid) {
+          patch.inspectedExhibitId = null;
+        }
+
+        if (!activeRoomValid || !targetRoomValid) {
+          patch.navigationMode = 'hub';
+          patch.activeRoomId = null;
+          patch.targetRoomId = null;
+          patch.exteriorProgress = 1;
+          patch.roomScrollProgress = 0;
+          patch.scrollProgress = 1;
+          patch.nearestExhibitId = null;
+          patch.nearestExhibitIndex = null;
+        } else if (state.navigationMode === 'room' && state.activeRoomId) {
+          const nearest = getNearestExhibitInRoom(
+            state.activeRoomId,
+            state.roomScrollProgress,
+            nextLayout
+          );
+          patch.nearestExhibitId = nearest.exhibitId;
+          patch.nearestExhibitIndex = nearest.exhibitIndex;
+        }
+
+        return patch;
+      });
+    } catch {
+      // Retain existing sandbox or loaded state if request fails.
+    }
+  },
+
+  hydrateCuratorSession: async () => {
+    try {
+      const response = await fetch('/api/auth/me', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return;
+
+      const data = (await response.json()) as AuthMeApiResponse;
+      if (data.authenticated === true && isValidCuratorProfile(data.curator)) {
+        set({ curator: data.curator });
+      } else {
+        set({ curator: null, isSidebarOpen: false });
+      }
+    } catch {
+      // Keep public unauthenticated state if session check fails.
+    }
+  },
+
   setNavigationMode: (mode: NavigationMode) => set({ navigationMode: mode }),
 
   setExteriorProgress: (progress: number) =>
@@ -134,7 +293,8 @@ export const useMuseumStore = create<MuseumState>((set) => ({
     set((state) => computeRoomScrollPatch(state, progress)),
 
   enterRoom: (roomId: string) => {
-    if (!getComputedRoomById(roomId, MUSEUM_LAYOUT)) return;
+    const layout = get().layout;
+    if (!getComputedRoomById(roomId, layout)) return;
     set({
       navigationMode: 'transitioning',
       targetRoomId: roomId,
@@ -146,8 +306,9 @@ export const useMuseumStore = create<MuseumState>((set) => ({
   },
 
   arriveInRoom: (roomId: string) => {
-    if (!getComputedRoomById(roomId, MUSEUM_LAYOUT)) return;
-    const nearest = getNearestExhibitInRoom(roomId, 0, MUSEUM_LAYOUT);
+    const layout = get().layout;
+    if (!getComputedRoomById(roomId, layout)) return;
+    const nearest = getNearestExhibitInRoom(roomId, 0, layout);
     set({
       navigationMode: 'room',
       activeRoomId: roomId,

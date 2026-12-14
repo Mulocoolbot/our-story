@@ -2,14 +2,15 @@
 
 import { Suspense } from 'react';
 import { Environment } from '@react-three/drei';
-import { MUSEUM_LAYOUT, ROOM_HEIGHT } from '@/lib/roomLayout';
+import { ROOM_HEIGHT } from '@/lib/roomLayout';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 export function Lighting() {
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const targetRoomId = useMuseumStore((state) => state.targetRoomId);
+  const layout = useMuseumStore((state) => state.layout);
 
-  const visibleBayExhibits = MUSEUM_LAYOUT.exhibits.filter(
+  const visibleBayExhibits = layout.exhibits.filter(
     (exhibit) =>
       exhibit.roomId === activeRoomId || exhibit.roomId === targetRoomId
   );

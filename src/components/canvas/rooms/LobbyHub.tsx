@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
 import { Text, useTexture } from '@react-three/drei';
-import { DEFAULT_FLOOR, ROOMS_CONFIG } from '@/data/rooms.config';
+import { DEFAULT_FLOOR, type RoomConfig } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import {
   MUSEUM_CC0_TEXTURE_PATHS,
@@ -13,7 +13,6 @@ import {
 import {
   type ComputedHubLayout,
   type ComputedRoom,
-  MUSEUM_LAYOUT,
 } from '@/lib/roomLayout';
 import { MuseumDirectoryMap } from '@/components/canvas/rooms/MuseumDirectoryMap';
 import { DustMotes } from '@/components/canvas/shaders/DustMotes';
@@ -23,6 +22,7 @@ import { useMuseumStore } from '@/store/useMuseumStore';
 export interface LobbyHubProps {
   hub?: ComputedHubLayout;
   wings?: readonly ComputedRoom[];
+  rooms?: readonly RoomConfig[];
 }
 
 const NOOP_RAYCAST = () => null;
@@ -228,9 +228,12 @@ function getHubPortalPlacements(count: number): {
   return { xs, portalWidth };
 }
 
-export function LobbyHub({ hub, wings }: LobbyHubProps) {
-  const resolvedHub = hub ?? MUSEUM_LAYOUT.hub;
-  const resolvedWings = wings ?? MUSEUM_LAYOUT.wings;
+export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
+  const storeLayout = useMuseumStore((state) => state.layout);
+  const storeRooms = useMuseumStore((state) => state.rooms);
+  const resolvedHub = hub ?? storeLayout.hub;
+  const resolvedWings = wings ?? storeLayout.wings;
+  const resolvedRooms = rooms ?? storeRooms;
 
   const enterRoom = useMuseumStore((state) => state.enterRoom);
   const setHasInteractedAudio = useMuseumStore(
@@ -670,7 +673,7 @@ export function LobbyHub({ hub, wings }: LobbyHubProps) {
       <MuseumDirectoryMap
         position={localMapPos}
         rotationY={resolvedHub.mapRotationY}
-        rooms={ROOMS_CONFIG}
+        rooms={resolvedRooms}
         materials={materials}
       />
 

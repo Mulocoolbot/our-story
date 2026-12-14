@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { getRoomById } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -44,6 +43,10 @@ function HubInteractionHint() {
 }
 
 export function MuseumHUD() {
+  const rooms = useMuseumStore((state) => state.rooms);
+  const curator = useMuseumStore((state) => state.curator);
+  const isSidebarOpen = useMuseumStore((state) => state.isSidebarOpen);
+  const toggleSidebar = useMuseumStore((state) => state.toggleSidebar);
   const navigationMode = useMuseumStore((state) => state.navigationMode);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const nearestExhibitId = useMuseumStore((state) => state.nearestExhibitId);
@@ -60,7 +63,9 @@ export function MuseumHUD() {
   );
   const returnToHub = useMuseumStore((state) => state.returnToHub);
 
-  const activeRoom = getRoomById(activeRoomId);
+  const activeRoom = activeRoomId
+    ? rooms.find((room) => room.id === activeRoomId)
+    : undefined;
   const roomProgressPercent = Math.round(roomScrollProgress * 100);
   const hideExteriorPrompt = exteriorProgress >= 0.1;
 
@@ -110,25 +115,38 @@ export function MuseumHUD() {
           <div aria-hidden="true" />
         )}
 
-        <button
-          type="button"
-          onClick={handleToggleAudio}
-          aria-label={
-            isMuted ? 'Nyalakan audio galeri' : 'Bisukan audio galeri'
-          }
-          aria-pressed={!isMuted}
-          className="pointer-events-auto min-h-[44px] inline-flex items-center gap-2 bg-transparent px-1 font-mono text-[11px] uppercase tracking-[0.2em] text-[#F4F2EE]/85 transition-colors duration-150 hover:text-[#A68A64] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
-        >
-          {isMuted ? (
-            <VolumeX
-              className="h-3.5 w-3.5 text-[#F4F2EE]/55"
-              aria-hidden="true"
-            />
-          ) : (
-            <Volume2 className="h-3.5 w-3.5 text-[#A68A64]" aria-hidden="true" />
-          )}
-          <span>{isMuted ? 'SOUND OFF' : 'SOUND ON'}</span>
-        </button>
+        <div className="pointer-events-auto flex items-center gap-4">
+          {curator ? (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-expanded={isSidebarOpen}
+              className="min-h-[44px] inline-flex items-center px-1 font-mono text-[11px] uppercase tracking-[0.2em] text-[#A68A64] transition-colors duration-150 hover:text-[#F4F2EE] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
+            >
+              CURATOR STUDIO
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={handleToggleAudio}
+            aria-label={
+              isMuted ? 'Nyalakan audio galeri' : 'Bisukan audio galeri'
+            }
+            aria-pressed={!isMuted}
+            className="min-h-[44px] inline-flex items-center gap-2 bg-transparent px-1 font-mono text-[11px] uppercase tracking-[0.2em] text-[#F4F2EE]/85 transition-colors duration-150 hover:text-[#A68A64] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
+          >
+            {isMuted ? (
+              <VolumeX
+                className="h-3.5 w-3.5 text-[#F4F2EE]/55"
+                aria-hidden="true"
+              />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 text-[#A68A64]" aria-hidden="true" />
+            )}
+            <span>{isMuted ? 'SOUND OFF' : 'SOUND ON'}</span>
+          </button>
+        </div>
       </header>
 
       <footer className="flex flex-col items-center justify-end pb-1">

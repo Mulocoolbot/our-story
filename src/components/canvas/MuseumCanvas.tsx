@@ -44,6 +44,8 @@ export function MuseumCanvas() {
   const navigationMode = useMuseumStore((state) => state.navigationMode);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const targetRoomId = useMuseumStore((state) => state.targetRoomId);
+  const layout = useMuseumStore((state) => state.layout);
+  const rooms = useMuseumStore((state) => state.rooms);
 
   const showExteriorAndHub = navigationMode !== 'room';
 
@@ -138,10 +140,14 @@ export function MuseumCanvas() {
 
         <Suspense fallback={null}>
           <group visible={showExteriorAndHub}>
-            <MuseumExterior exterior={MUSEUM_LAYOUT.exterior} />
-            <LobbyHub hub={MUSEUM_LAYOUT.hub} wings={MUSEUM_LAYOUT.wings} />
+            <MuseumExterior exterior={layout.exterior} />
+            <LobbyHub
+              hub={layout.hub}
+              wings={layout.wings}
+              rooms={rooms}
+            />
           </group>
-          {MUSEUM_LAYOUT.wings.map((room) => {
+          {layout.wings.map((room) => {
             const isWingVisible =
               navigationMode === 'room'
                 ? room.id === activeRoomId
@@ -151,7 +157,7 @@ export function MuseumCanvas() {
               <group key={room.id} visible={isWingVisible}>
                 <DynamicGalleryWing
                   room={room}
-                  wishlistPortal={MUSEUM_LAYOUT.wishlistPortal}
+                  wishlistPortal={layout.wishlistPortal}
                 />
               </group>
             );

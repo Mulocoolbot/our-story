@@ -697,4 +697,191 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     await scrollCanvasWheel(page, 220, 3, 120);
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-13: Public Isolation — Zero Curator UI', async ({ page }) => {
+    const errors = attachErrorCollectors(page);
+
+    const museumHydrationPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/museum') && res.request().method() === 'GET'
+    );
+    const authHydrationPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/auth/me') && res.request().method() === 'GET'
+    );
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    const [museumRes, authRes] = await Promise.all([
+      museumHydrationPromise,
+      authHydrationPromise,
+    ]);
+    expect(museumRes.status()).toBe(200);
+    expect(authRes.status()).toBe(200);
+    await page.waitForTimeout(500);
+
+    await expect(
+      page.getByRole('button', { name: /CURATOR STUDIO/i })
+    ).toHaveCount(0);
+    await expect(
+      page.locator('aside[aria-label="Curator Studio"]')
+    ).toHaveCount(0);
+    await expect(page.locator('a[href="/curator"]')).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-14: Server-Side Write Protection — 401 Unauthorized', async ({
+    page,
+  }) => {
+    const postRoom = await page.request.post('/api/rooms', {
+      data: {
+        code: 'WING 99',
+        title: 'UNAUTHORIZED ROOM',
+        locationTag: 'FLOOR 01 — TEST',
+      },
+    });
+    expect(postRoom.status()).toBe(401);
+    expect(await postRoom.json()).toEqual({ error: 'Unauthorized' });
+
+    const patchRoom = await page.request.patch('/api/rooms/wing-a-sample', {
+      data: { title: 'MUTATED' },
+    });
+    expect(patchRoom.status()).toBe(401);
+
+    const deleteRoom = await page.request.delete('/api/rooms/wing-a-sample');
+    expect(deleteRoom.status()).toBe(401);
+
+    const postExhibit = await page.request.post('/api/exhibits', {
+      data: {
+        roomId: 'wing-a-sample',
+        code: 'W1-99',
+        title: 'UNAUTHORIZED EXHIBIT',
+        mediaType: 'image',
+        aspectRatio: '4:5',
+      },
+    });
+    expect(postExhibit.status()).toBe(401);
+    expect(await postExhibit.json()).toEqual({ error: 'Unauthorized' });
+
+    const patchExhibit = await page.request.patch(
+      '/api/exhibits/wing-a-ex-01',
+      {
+        data: { title: 'MUTATED' },
+      }
+    );
+    expect(patchExhibit.status()).toBe(401);
+
+    const deleteExhibit = await page.request.delete(
+      '/api/exhibits/wing-a-ex-01'
+    );
+    expect(deleteExhibit.status()).toBe(401);
+
+    const postUpload = await page.request.post('/api/upload', {
+      multipart: {
+        file: {
+          name: 'probe.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        },
+      },
+    });
+    expect(postUpload.status()).toBe(401);
+    expect(await postUpload.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  test('TC-15: Hidden /curator Login Route & Auth Validation', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const viewports = [
+      { name: 'Desktop', width: 1440, height: 900 },
+      { name: 'Mobile', width: 390, height: 844 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto('/curator', { waitUntil: 'load' });
+
+      await expect(
+        page.getByText('PRIVATE ARCHIVE MANAGEMENT', { exact: true })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'CURATOR ACCESS' })
+      ).toBeVisible();
+      await expect(page.getByLabel('EMAIL ADDRESS')).toBeVisible();
+      await expect(page.getByLabel('PASSWORD')).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'SIGN IN' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('link', { name: 'RETURN TO MUSEUM' })
+      ).toHaveAttribute('href', '/');
+
+      const fitsViewport = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsViewport, `${vp.name} /curator horizontal overflow`).toBe(
+        true
+      );
+    }
+
+    assertNoRuntimeErrors(errors);
+
+    await page.getByLabel('EMAIL ADDRESS').fill('invalid.curator@example.com');
+    await page.getByLabel('PASSWORD').fill('wrong-passphrase-123');
+
+    const [loginResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/auth/login') &&
+          res.request().method() === 'POST'
+      ),
+      page.getByRole('button', { name: 'SIGN IN' }).click(),
+    ]);
+
+    expect(loginResponse.status()).toBe(401);
+
+    const alert = page.locator('form p[role="alert"]');
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('Invalid credentials.');
+    await expect(
+      page.getByRole('button', { name: 'SIGN IN' })
+    ).toBeEnabled();
+    expect(errors.pageErrors).toEqual([]);
+  });
+
+  test('TC-16: Public Museum API & Fallback Readiness', async ({ page }) => {
+    const museumRes = await page.request.get('/api/museum');
+    expect(museumRes.status()).toBe(200);
+
+    const museumJson = (await museumRes.json()) as {
+      source?: string;
+      rooms?: Array<{
+        id?: string;
+        code?: string;
+        title?: string;
+        exhibits?: unknown[];
+      }>;
+    };
+
+    expect(['sandbox', 'database']).toContain(museumJson.source);
+    expect(Array.isArray(museumJson.rooms)).toBe(true);
+    expect(museumJson.rooms!.length).toBeGreaterThanOrEqual(2);
+    for (const room of museumJson.rooms!) {
+      expect(typeof room.id).toBe('string');
+      expect(typeof room.code).toBe('string');
+      expect(typeof room.title).toBe('string');
+      expect(Array.isArray(room.exhibits)).toBe(true);
+    }
+
+    const meRes = await page.request.get('/api/auth/me');
+    expect(meRes.status()).toBe(200);
+    expect(await meRes.json()).toEqual({
+      authenticated: false,
+      curator: null,
+    });
+  });
 });

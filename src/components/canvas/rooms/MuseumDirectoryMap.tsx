@@ -4,13 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
-import { ROOMS_CONFIG, type RoomConfig } from '@/data/rooms.config';
+import { type RoomConfig } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import {
   type MuseumMaterialSet,
   createMuseumMaterialSet,
 } from '@/lib/museumMaterials';
-import { MUSEUM_LAYOUT, type Vec3 } from '@/lib/roomLayout';
+import { type Vec3 } from '@/lib/roomLayout';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 export interface MuseumDirectoryMapProps {
@@ -33,9 +33,12 @@ const ROW_HIT_WIDTH = 2.38;
 export function MuseumDirectoryMap({
   position,
   rotationY,
-  rooms = ROOMS_CONFIG,
+  rooms: propRooms,
   materials: externalMaterials,
 }: MuseumDirectoryMapProps) {
+  const storeRooms = useMuseumStore((state) => state.rooms);
+  const storeLayout = useMuseumStore((state) => state.layout);
+  const rooms = propRooms ?? storeRooms;
   const enterRoom = useMuseumStore((state) => state.enterRoom);
   const setHasInteractedAudio = useMuseumStore(
     (state) => state.setHasInteractedAudio
@@ -106,11 +109,11 @@ export function MuseumDirectoryMap({
   }, [hoveredRoomId]);
 
   const resolvedPosition: Vec3 = position ?? [
-    MUSEUM_LAYOUT.hub.mapPosition[0],
+    storeLayout.hub.mapPosition[0],
     0,
-    MUSEUM_LAYOUT.hub.mapPosition[2],
+    storeLayout.hub.mapPosition[2],
   ];
-  const resolvedRotationY = rotationY ?? MUSEUM_LAYOUT.hub.mapRotationY;
+  const resolvedRotationY = rotationY ?? storeLayout.hub.mapRotationY;
 
   const rowHeight = Math.min(0.38, 0.9 / Math.max(1, rooms.length));
   const rowStep = rowHeight + 0.04;

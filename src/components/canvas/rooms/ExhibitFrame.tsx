@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
 import { ComputedExhibit } from '@/lib/roomLayout';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
+import { useMuseumStore } from '@/store/useMuseumStore';
 
 export interface ExhibitFrameProps {
   exhibit: ExhibitItem;
@@ -19,7 +20,45 @@ export interface ExhibitFrameProps {
 }
 
 const NOOP_RAYCAST = () => null;
-const VIDEO_PAUSE_DISTANCE_SQ = 14 * 14;
+
+function applyCoverUV(
+  texture: THREE.Texture,
+  mediaWidth: number,
+  mediaHeight: number,
+  frameWidth: number,
+  frameHeight: number
+) {
+  if (
+    mediaWidth <= 0 ||
+    mediaHeight <= 0 ||
+    frameWidth <= 0 ||
+    frameHeight <= 0
+  ) {
+    return;
+  }
+
+  const mediaAspect = mediaWidth / mediaHeight;
+  const frameAspect = frameWidth / frameHeight;
+
+  let repeatX = 1;
+  let repeatY = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (mediaAspect > frameAspect) {
+    repeatX = frameAspect / mediaAspect;
+    offsetX = (1 - repeatX) / 2;
+  } else if (mediaAspect < frameAspect) {
+    repeatY = mediaAspect / frameAspect;
+    offsetY = (1 - repeatY) / 2;
+  }
+
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.offset.set(offsetX, offsetY);
+  texture.needsUpdate = true;
+}
 
 export function ExhibitFrame({
   exhibit,
@@ -40,11 +79,6 @@ export function ExhibitFrame({
     texture: THREE.VideoTexture;
   } | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
-  const groupPosRef = useRef(new THREE.Vector3(...layout.position));
-
-  useEffect(() => {
-    groupPosRef.current.set(...layout.position);
-  }, [layout.position]);
 
   const { width: frameW, height: frameH } = layout.dimensions;
   const active = isInspected || hovered;
@@ -69,6 +103,7 @@ export function ExhibitFrame({
     let cancelled = false;
     let loadedTexture: THREE.Texture | null = null;
     const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
 
     loader.load(
       imageSrc,
@@ -79,7 +114,16 @@ export function ExhibitFrame({
         }
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 4;
-        tex.needsUpdate = true;
+        const img = tex.image as
+          | { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number }
+          | undefined;
+        applyCoverUV(
+          tex,
+          img?.naturalWidth || img?.width || 1,
+          img?.naturalHeight || img?.height || 1,
+          innerW,
+          innerH
+        );
         loadedTexture = tex;
         setLoadedImage({ src: imageSrc, texture: tex });
       },
@@ -97,7 +141,7 @@ export function ExhibitFrame({
         loadedTexture.dispose();
       }
     };
-  }, [imageSrc]);
+  }, [imageSrc, innerW, innerH]);
 
   useEffect(() => {
     if (!videoSrc) {
@@ -107,11 +151,11 @@ export function ExhibitFrame({
 
     let cancelled = false;
     const video = document.createElement('video');
+    video.crossOrigin = 'anonymous';
     video.src = videoSrc;
     video.muted = true;
     video.playsInline = true;
     video.loop = true;
-    video.crossOrigin = 'anonymous';
     video.preload = 'metadata';
 
     const tex = new THREE.VideoTexture(video);
@@ -123,6 +167,13 @@ export function ExhibitFrame({
 
     const handleLoadedData = () => {
       if (!cancelled) {
+        applyCoverUV(
+          tex,
+          video.videoWidth || 16,
+          video.videoHeight || 9,
+          innerW,
+          innerH
+        );
         setLoadedVideo({ src: videoSrc, texture: tex });
       }
     };
@@ -146,22 +197,16 @@ export function ExhibitFrame({
       videoElementRef.current = null;
       tex.dispose();
     };
-  }, [videoSrc]);
+  }, [videoSrc, innerW, innerH]);
 
-  useFrame((state) => {
+  useFrame(() => {
     const video = videoElementRef.current;
     if (!video) return;
 
-    const cam = state.camera.position;
-    const target = groupPosRef.current;
-    const dx = cam.x - target.x;
-    const dy = cam.y - target.y;
-    const dz = cam.z - target.z;
-    const distSq = dx * dx + dy * dy + dz * dz;
-
-    const shouldPlay =
-      !document.hidden &&
-      (distSq <= VIDEO_PAUSE_DISTANCE_SQ || isInspected);
+    const store = useMuseumStore.getState();
+    const isRoomActive =
+      store.navigationMode === 'room' && store.activeRoomId === layout.roomId;
+    const shouldPlay = !document.hidden && isRoomActive;
 
     if (shouldPlay && video.paused) {
       void video.play().catch(() => {
