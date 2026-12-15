@@ -18,6 +18,7 @@ import {
   ENTRY_ZONE_LENGTH,
 } from '@/lib/roomLayout';
 import { ExhibitFrame } from '@/components/canvas/rooms/ExhibitFrame';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -50,6 +51,7 @@ function WishlistPortalGate({
   recessMaterial,
   coveMaterial,
 }: WishlistPortalGateProps) {
+  const isZoneActive = useZoneActive();
   const [hovered, setHovered] = useState(false);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ function WishlistPortalGate({
 
       <pointLight
         position={[0, 3.6, 1.45]}
-        intensity={hovered ? 4.2 : 2.5}
+        intensity={isZoneActive ? (hovered ? 4.2 : 2.5) : 0}
         distance={8}
         decay={1.9}
         color={hovered ? '#FFE7C2' : '#F3D8AC'}
@@ -160,6 +162,7 @@ export function DynamicGalleryWing({
   nextCorridor,
   wishlistPortal,
 }: DynamicGalleryWingProps) {
+  const isZoneActive = useZoneActive();
   const router = useRouter();
   const inspectedExhibitId = useMuseumStore(
     (state) => state.inspectedExhibitId
@@ -628,7 +631,7 @@ export function DynamicGalleryWing({
               </mesh>
               <pointLight
                 position={[0, nextCorridor.height - 0.4, 0]}
-                intensity={1.5}
+                intensity={isZoneActive ? 1.5 : 0}
                 distance={8}
                 decay={2}
                 color="#EED2A5"

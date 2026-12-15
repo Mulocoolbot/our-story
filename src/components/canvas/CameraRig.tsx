@@ -7,21 +7,22 @@ import {
   type HubToRoomTransitionPath,
   buildHubToRoomPath,
   buildRoomToHubPath,
-  getExhibitFocusPose,
-  sampleExteriorToHubPose,
-  sampleRoomWalkPose,
-  sampleTransitionPose,
+  getExhibitFocusCameraPose,
+  normalizeAngle,
+  sampleExteriorToHubCameraPose,
+  sampleRoomCameraPose,
+  sampleTransitionCameraPose,
+  shortestAngleDelta,
 } from '@/lib/cameraPath';
 import { getComputedRoomById } from '@/lib/roomLayout';
+import { resolveCameraCollision } from '@/lib/spatialCollision';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
-const ROOM_MAX_YAW = 1.35;
-const EXTERIOR_HUB_MAX_YAW = 0.75;
-const MAX_PITCH = 0.42;
-const DRAG_THRESHOLD_PX = 6;
-const DRAG_SENSITIVITY_MOUSE = 0.0032;
-const DRAG_SENSITIVITY_TOUCH = 0.0044;
+const TAP_MAX_DISTANCE_PX = 8;
 const METERS_PER_WHEEL_PX = 0.014;
+const TOUCH_METERS_PER_PX = 0.032;
+const TOUCH_INERTIA_DECAY = 5.5;
+const TOUCH_MAX_VELOCITY = 1.8;
 const DEFAULT_WALK_SPAN = 20.3;
 
 interface ActiveTransitionState {
@@ -29,6 +30,14 @@ interface ActiveTransitionState {
   roomId: string | null;
   path: HubToRoomTransitionPath;
   elapsed: number;
+}
+
+interface ActiveTouchState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  lastY: number;
+  lastTime: number;
 }
 
 function normalizeWheelDeltaY(event: WheelEvent): number {
@@ -49,140 +58,97 @@ function isLenisManagingRunway(): boolean {
   );
 }
 
+function getActiveWalkSpan(): number {
+  const state = useMuseumStore.getState();
+  if (state.navigationMode === 'room' && state.activeRoomId) {
+    const room = getComputedRoomById(state.activeRoomId, state.layout);
+    if (room) {
+      return Math.max(8, Math.abs(room.cameraStartZ - room.cameraEndZ));
+    }
+  }
+  return DEFAULT_WALK_SPAN;
+}
+
+function applyScrollProgressDelta(deltaProgress: number): boolean {
+  if (deltaProgress === 0) return false;
+  const state = useMuseumStore.getState();
+  if (
+    state.inspectedExhibitId !== null ||
+    state.navigationMode === 'transitioning'
+  ) {
+    return false;
+  }
+
+  if (state.navigationMode === 'room' && state.activeRoomId) {
+    const next = Math.min(1, Math.max(0, state.roomScrollProgress + deltaProgress));
+    const moved = next !== state.roomScrollProgress;
+    state.setRoomScrollProgress(next);
+    return moved;
+  }
+
+  const next = Math.min(1, Math.max(0, state.exteriorProgress + deltaProgress));
+  const moved = next !== state.exteriorProgress;
+  state.setExteriorProgress(next);
+  return moved;
+}
+
 export function CameraRig() {
   const { camera, gl } = useThree();
 
-  // Look-around interaction state kept in refs for 60 FPS updates without React re-renders
+  // Fixed scroll-driven pose and damping refs (zero allocations inside useFrame)
+  const targetPositionRef = useRef(new THREE.Vector3(0, 1.75, 19.5));
+  const smoothedPositionRef = useRef(new THREE.Vector3(0, 1.75, 19.5));
+  const resolvedPositionRef = useRef(new THREE.Vector3(0, 1.75, 19.5));
   const targetYawRef = useRef(0);
   const targetPitchRef = useRef(0);
   const currentYawRef = useRef(0);
   const currentPitchRef = useRef(0);
-  const isDraggingRef = useRef(false);
-  const activePointerIdRef = useRef<number | null>(null);
-  const lastPointerRef = useRef({ x: 0, y: 0 });
-  const dragDistanceRef = useRef(0);
+
+  // Mobile touch swipe + inertia refs
+  const activeTouchRef = useRef<ActiveTouchState | null>(null);
+  const touchVelocityRef = useRef(0);
   const suppressNextClickRef = useRef(false);
 
-  // Pre-allocated math scratch objects (zero allocations inside useFrame)
-  const basePositionRef = useRef(new THREE.Vector3(0, 1.75, 19.5));
-  const baseLookAtRef = useRef(new THREE.Vector3(0, 1.65, 6.0));
-  const smoothedPositionRef = useRef(new THREE.Vector3(0, 1.75, 19.5));
-  const smoothedLookAtRef = useRef(new THREE.Vector3(0, 1.65, 6.0));
-  const lookMatrixRef = useRef(new THREE.Matrix4());
-  const baseQuatRef = useRef(new THREE.Quaternion());
-  const baseEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
-  const finalEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
-  const upVectorRef = useRef(new THREE.Vector3(0, 1, 0));
-
+  // Transition & inspect state refs
   const transitionRef = useRef<ActiveTransitionState | null>(null);
   const wasInspectingRef = useRef(false);
   const returnBlendRemainingRef = useRef(0);
 
+  // QA telemetry dedupe refs
+  const lastReportedZoneRef = useRef<string>('exterior');
+  const lastReportedClampedRef = useRef<boolean>(false);
+
   useEffect(() => {
-    const { exteriorProgress, layout } = useMuseumStore.getState();
-    sampleExteriorToHubPose(
+    const { exteriorProgress, layout, setCameraTelemetry } =
+      useMuseumStore.getState();
+    const initialPose = sampleExteriorToHubCameraPose(
       exteriorProgress,
-      basePositionRef.current,
-      baseLookAtRef.current,
+      targetPositionRef.current,
       layout
     );
-    smoothedPositionRef.current.copy(basePositionRef.current);
-    smoothedLookAtRef.current.copy(baseLookAtRef.current);
-    camera.position.copy(smoothedPositionRef.current);
-    camera.lookAt(smoothedLookAtRef.current);
+    const resolved = resolveCameraCollision(
+      initialPose.position,
+      layout.spatialBounds,
+      undefined,
+      resolvedPositionRef.current
+    );
+
+    smoothedPositionRef.current.copy(resolved.position);
+    currentYawRef.current = initialPose.yaw;
+    currentPitchRef.current = initialPose.pitch;
+    targetYawRef.current = initialPose.yaw;
+    targetPitchRef.current = initialPose.pitch;
+
+    camera.position.copy(resolved.position);
+    camera.rotation.set(initialPose.pitch, initialPose.yaw, 0, 'YXZ');
+
+    lastReportedZoneRef.current = resolved.activeZoneId;
+    lastReportedClampedRef.current = resolved.clamped;
+    setCameraTelemetry(resolved.activeZoneId, resolved.clamped);
   }, [camera]);
 
   useEffect(() => {
     const domElement = gl.domElement;
-
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-      const { navigationMode, inspectedExhibitId } = useMuseumStore.getState();
-      if (navigationMode === 'transitioning' || inspectedExhibitId !== null) {
-        return;
-      }
-
-      isDraggingRef.current = true;
-      activePointerIdRef.current = event.pointerId;
-      lastPointerRef.current = { x: event.clientX, y: event.clientY };
-      dragDistanceRef.current = 0;
-      suppressNextClickRef.current = false;
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      if (!isDraggingRef.current) return;
-      if (
-        activePointerIdRef.current !== null &&
-        event.pointerId !== activePointerIdRef.current
-      ) {
-        return;
-      }
-
-      const { navigationMode, inspectedExhibitId } = useMuseumStore.getState();
-      if (navigationMode === 'transitioning' || inspectedExhibitId !== null) {
-        isDraggingRef.current = false;
-        activePointerIdRef.current = null;
-        if (document.body.style.cursor === 'grabbing') {
-          document.body.style.cursor = 'auto';
-        }
-        return;
-      }
-
-      const dx = event.clientX - lastPointerRef.current.x;
-      const dy = event.clientY - lastPointerRef.current.y;
-      lastPointerRef.current = { x: event.clientX, y: event.clientY };
-
-      const stepDistance = Math.hypot(dx, dy);
-      dragDistanceRef.current += stepDistance;
-
-      if (dragDistanceRef.current > DRAG_THRESHOLD_PX) {
-        suppressNextClickRef.current = true;
-        if (document.body.style.cursor !== 'grabbing') {
-          document.body.style.cursor = 'grabbing';
-        }
-      }
-
-      const sensitivity =
-        event.pointerType === 'touch'
-          ? DRAG_SENSITIVITY_TOUCH
-          : DRAG_SENSITIVITY_MOUSE;
-      const maxYaw =
-        navigationMode === 'room' ? ROOM_MAX_YAW : EXTERIOR_HUB_MAX_YAW;
-
-      targetYawRef.current = THREE.MathUtils.clamp(
-        targetYawRef.current + dx * sensitivity,
-        -maxYaw,
-        maxYaw
-      );
-      targetPitchRef.current = THREE.MathUtils.clamp(
-        targetPitchRef.current + dy * sensitivity,
-        -MAX_PITCH,
-        MAX_PITCH
-      );
-    };
-
-    const onPointerUp = (event: PointerEvent) => {
-      if (
-        activePointerIdRef.current !== null &&
-        event.pointerId !== activePointerIdRef.current
-      ) {
-        return;
-      }
-      isDraggingRef.current = false;
-      activePointerIdRef.current = null;
-      if (document.body.style.cursor === 'grabbing') {
-        document.body.style.cursor = 'auto';
-      }
-    };
-
-    const onClickCapture = (event: MouseEvent) => {
-      if (!suppressNextClickRef.current) return;
-      suppressNextClickRef.current = false;
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      event.preventDefault();
-    };
 
     const onWheel = (event: WheelEvent) => {
       const state = useMuseumStore.getState();
@@ -202,50 +168,138 @@ export function CameraRig() {
       const deltaY = normalizeWheelDeltaY(event);
       if (deltaY === 0) return;
 
-      if (state.navigationMode === 'room' && state.activeRoomId) {
-        const room = getComputedRoomById(state.activeRoomId, state.layout);
-        const span = room
-          ? Math.max(8, Math.abs(room.cameraStartZ - room.cameraEndZ))
-          : DEFAULT_WALK_SPAN;
-        const deltaProgress = (deltaY * METERS_PER_WHEEL_PX) / span;
-        state.setRoomScrollProgress(state.roomScrollProgress + deltaProgress);
-      } else {
-        const deltaProgress =
-          (deltaY * METERS_PER_WHEEL_PX) / DEFAULT_WALK_SPAN;
-        state.setExteriorProgress(state.exteriorProgress + deltaProgress);
+      touchVelocityRef.current = 0;
+      const span = getActiveWalkSpan();
+      const deltaProgress = (deltaY * METERS_PER_WHEEL_PX) / span;
+      applyScrollProgressDelta(deltaProgress);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+
+      const state = useMuseumStore.getState();
+      if (
+        state.navigationMode === 'transitioning' ||
+        state.inspectedExhibitId !== null
+      ) {
+        return;
       }
+
+      activeTouchRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastY: event.clientY,
+        lastTime: performance.now(),
+      };
+      touchVelocityRef.current = 0;
+      suppressNextClickRef.current = false;
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      const touch = activeTouchRef.current;
+      if (!touch || event.pointerId !== touch.pointerId) return;
+
+      const state = useMuseumStore.getState();
+      if (
+        state.navigationMode === 'transitioning' ||
+        state.inspectedExhibitId !== null
+      ) {
+        activeTouchRef.current = null;
+        touchVelocityRef.current = 0;
+        return;
+      }
+
+      const totalDist = Math.hypot(
+        event.clientX - touch.startX,
+        event.clientY - touch.startY
+      );
+      if (totalDist > TAP_MAX_DISTANCE_PX) {
+        suppressNextClickRef.current = true;
+      }
+
+      const dy = touch.lastY - event.clientY;
+      const now = performance.now();
+      const dtSec = Math.max(0.004, (now - touch.lastTime) / 1000);
+      touch.lastY = event.clientY;
+      touch.lastTime = now;
+
+      if (!suppressNextClickRef.current || dy === 0) {
+        return;
+      }
+
+      const span = getActiveWalkSpan();
+      const deltaProgress = (dy * TOUCH_METERS_PER_PX) / span;
+      applyScrollProgressDelta(deltaProgress);
+
+      const instantVelocity = THREE.MathUtils.clamp(
+        deltaProgress / dtSec,
+        -TOUCH_MAX_VELOCITY,
+        TOUCH_MAX_VELOCITY
+      );
+      touchVelocityRef.current = THREE.MathUtils.lerp(
+        touchVelocityRef.current,
+        instantVelocity,
+        0.55
+      );
+    };
+
+    const onPointerUpOrCancel = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      const touch = activeTouchRef.current;
+      if (!touch || event.pointerId !== touch.pointerId) return;
+      activeTouchRef.current = null;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (!suppressNextClickRef.current) return;
+      suppressNextClickRef.current = false;
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      event.preventDefault();
     };
 
     const unsubscribeStore = useMuseumStore.subscribe((state, prevState) => {
       if (
-        (state.inspectedExhibitId !== null &&
-          prevState.inspectedExhibitId === null) ||
-        (state.navigationMode === 'transitioning' &&
-          prevState.navigationMode !== 'transitioning')
+        state.navigationMode === 'transitioning' &&
+        prevState.navigationMode !== 'transitioning'
       ) {
-        targetYawRef.current = 0;
-        targetPitchRef.current = 0;
+        touchVelocityRef.current = 0;
+        activeTouchRef.current = null;
+      }
+      if (
+        state.inspectedExhibitId !== null &&
+        prevState.inspectedExhibitId === null
+      ) {
+        touchVelocityRef.current = 0;
+        activeTouchRef.current = null;
       }
     });
 
-    domElement.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-    domElement.addEventListener('click', onClickCapture, true);
     domElement.addEventListener('wheel', onWheel, { passive: false });
+    domElement.addEventListener('pointerdown', onPointerDown);
+    domElement.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUpOrCancel);
+    window.addEventListener('pointercancel', onPointerUpOrCancel);
+    domElement.addEventListener('click', onClickCapture, true);
 
     return () => {
       unsubscribeStore();
-      domElement.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-      domElement.removeEventListener('click', onClickCapture, true);
       domElement.removeEventListener('wheel', onWheel);
-      if (document.body.style.cursor === 'grabbing') {
-        document.body.style.cursor = 'auto';
-      }
+      domElement.removeEventListener('pointerdown', onPointerDown);
+      domElement.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUpOrCancel);
+      window.removeEventListener('pointercancel', onPointerUpOrCancel);
+      domElement.removeEventListener('click', onClickCapture, true);
     };
   }, [gl]);
 
@@ -257,21 +311,41 @@ export function CameraRig() {
       navigationMode,
       activeRoomId,
       targetRoomId,
-      exteriorProgress,
-      roomScrollProgress,
       inspectedExhibitId,
       arriveInRoom,
       finishReturnToHub,
+      setCameraTelemetry,
     } = store;
+
+    // Apply decaying mobile touch inertia when finger lifts
+    if (
+      !activeTouchRef.current &&
+      navigationMode !== 'transitioning' &&
+      inspectedExhibitId === null &&
+      Math.abs(touchVelocityRef.current) > 0.002
+    ) {
+      const moved = applyScrollProgressDelta(
+        touchVelocityRef.current * safeDelta
+      );
+      if (moved) {
+        touchVelocityRef.current *= Math.exp(-TOUCH_INERTIA_DECAY * safeDelta);
+      } else {
+        touchVelocityRef.current = 0;
+      }
+    } else if (!activeTouchRef.current && Math.abs(touchVelocityRef.current) <= 0.002) {
+      touchVelocityRef.current = 0;
+    }
+
+    const latestState = useMuseumStore.getState();
+    const currentExteriorProgress = latestState.exteriorProgress;
+    const currentRoomProgress = latestState.roomScrollProgress;
 
     let isInspecting = false;
     let isTransitioning = false;
+    let preferredZoneId: string | undefined;
 
     if (navigationMode === 'transitioning') {
       isTransitioning = true;
-      targetYawRef.current = 0;
-      targetPitchRef.current = 0;
-
       const expectedKind = targetRoomId ? 'enter-room' : 'return-hub';
       const existing = transitionRef.current;
 
@@ -316,12 +390,13 @@ export function CameraRig() {
           activeTransition.elapsed / activeTransition.path.duration
         );
 
-        sampleTransitionPose(
+        const pose = sampleTransitionCameraPose(
           activeTransition.path,
           normalizedTime,
-          basePositionRef.current,
-          baseLookAtRef.current
+          targetPositionRef.current
         );
+        targetYawRef.current = pose.yaw;
+        targetPitchRef.current = pose.pitch;
 
         if (normalizedTime >= 1) {
           const completedKind = activeTransition.kind;
@@ -337,52 +412,50 @@ export function CameraRig() {
     } else {
       transitionRef.current = null;
 
-      isInspecting =
-        inspectedExhibitId !== null &&
-        getExhibitFocusPose(
-          inspectedExhibitId,
-          basePositionRef.current,
-          baseLookAtRef.current,
-          layout
-        );
+      const inspectPose =
+        inspectedExhibitId !== null
+          ? getExhibitFocusCameraPose(
+              inspectedExhibitId,
+              targetPositionRef.current,
+              layout
+            )
+          : null;
+
+      isInspecting = inspectPose !== null;
 
       if (wasInspectingRef.current && !isInspecting) {
         returnBlendRemainingRef.current = 0.75;
       }
       wasInspectingRef.current = isInspecting;
 
-      if (isInspecting) {
-        targetYawRef.current = 0;
-        targetPitchRef.current = 0;
+      if (inspectPose) {
+        targetYawRef.current = inspectPose.yaw;
+        targetPitchRef.current = inspectPose.pitch;
+        preferredZoneId = activeRoomId ?? undefined;
       } else {
-        if (navigationMode === 'room' && activeRoomId) {
-          const sampled = sampleRoomWalkPose(
-            activeRoomId,
-            roomScrollProgress,
-            basePositionRef.current,
-            baseLookAtRef.current,
-            layout
+        const activeRoom =
+          navigationMode === 'room' && activeRoomId
+            ? getComputedRoomById(activeRoomId, layout)
+            : undefined;
+
+        if (activeRoom) {
+          const roomPose = sampleRoomCameraPose(
+            activeRoom,
+            currentRoomProgress,
+            targetPositionRef.current
           );
-          if (!sampled) {
-            sampleExteriorToHubPose(
-              exteriorProgress,
-              basePositionRef.current,
-              baseLookAtRef.current,
-              layout
-            );
-          }
+          targetYawRef.current = roomPose.yaw;
+          targetPitchRef.current = roomPose.pitch;
+          preferredZoneId = activeRoom.id;
         } else {
-          sampleExteriorToHubPose(
-            exteriorProgress,
-            basePositionRef.current,
-            baseLookAtRef.current,
+          const exteriorPose = sampleExteriorToHubCameraPose(
+            currentExteriorProgress,
+            targetPositionRef.current,
             layout
           );
-          targetYawRef.current = THREE.MathUtils.clamp(
-            targetYawRef.current,
-            -EXTERIOR_HUB_MAX_YAW,
-            EXTERIOR_HUB_MAX_YAW
-          );
+          targetYawRef.current = exteriorPose.yaw;
+          targetPitchRef.current = exteriorPose.pitch;
+          preferredZoneId = undefined;
         }
 
         if (returnBlendRemainingRef.current > 0) {
@@ -397,50 +470,50 @@ export function CameraRig() {
     const poseRate = isTransitioning
       ? 14.0
       : isInspecting
-        ? 4.8
+        ? 5.2
         : returnBlendRemainingRef.current > 0
-          ? 4.4
-          : 6.2;
+          ? 4.8
+          : 7.0;
     const poseAlpha = 1 - Math.exp(-poseRate * safeDelta);
 
-    smoothedPositionRef.current.lerp(basePositionRef.current, poseAlpha);
-    smoothedLookAtRef.current.lerp(baseLookAtRef.current, poseAlpha);
+    const angleRate = isTransitioning ? 10.0 : isInspecting ? 6.8 : 7.5;
+    const angleAlpha = 1 - Math.exp(-angleRate * safeDelta);
 
-    const lookAroundRate = isTransitioning || isInspecting ? 6.5 : 10.0;
-    const lookAroundAlpha = 1 - Math.exp(-lookAroundRate * safeDelta);
-
-    currentYawRef.current = THREE.MathUtils.lerp(
-      currentYawRef.current,
-      targetYawRef.current,
-      lookAroundAlpha
+    smoothedPositionRef.current.lerp(targetPositionRef.current, poseAlpha);
+    currentYawRef.current = normalizeAngle(
+      currentYawRef.current +
+        shortestAngleDelta(currentYawRef.current, targetYawRef.current) *
+          angleAlpha
     );
     currentPitchRef.current = THREE.MathUtils.lerp(
       currentPitchRef.current,
       targetPitchRef.current,
-      lookAroundAlpha
+      angleAlpha
     );
 
-    camera.position.copy(smoothedPositionRef.current);
-
-    lookMatrixRef.current.lookAt(
+    const resolved = resolveCameraCollision(
       smoothedPositionRef.current,
-      smoothedLookAtRef.current,
-      upVectorRef.current
+      layout.spatialBounds,
+      preferredZoneId,
+      resolvedPositionRef.current
     );
-    baseQuatRef.current.setFromRotationMatrix(lookMatrixRef.current);
-    baseEulerRef.current.setFromQuaternion(baseQuatRef.current, 'YXZ');
-
-    finalEulerRef.current.set(
-      THREE.MathUtils.clamp(
-        baseEulerRef.current.x + currentPitchRef.current,
-        -1.45,
-        1.45
-      ),
-      baseEulerRef.current.y + currentYawRef.current,
+    smoothedPositionRef.current.copy(resolved.position);
+    camera.position.copy(resolved.position);
+    camera.rotation.set(
+      currentPitchRef.current,
+      currentYawRef.current,
       0,
       'YXZ'
     );
-    camera.quaternion.setFromEuler(finalEulerRef.current);
+
+    if (
+      resolved.activeZoneId !== lastReportedZoneRef.current ||
+      resolved.clamped !== lastReportedClampedRef.current
+    ) {
+      lastReportedZoneRef.current = resolved.activeZoneId;
+      lastReportedClampedRef.current = resolved.clamped;
+      setCameraTelemetry(resolved.activeZoneId, resolved.clamped);
+    }
   });
 
   return null;

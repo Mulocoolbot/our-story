@@ -6,8 +6,13 @@ import { Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
 import { ComputedExhibit } from '@/lib/roomLayout';
+import {
+  useZoneActive,
+  useZoneEverActivated,
+} from '@/components/canvas/VisibilityZone';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
-import { useMuseumStore } from '@/store/useMuseumStore';
+
+const loadedImageElementCache = new Map<string, HTMLImageElement>();
 
 export interface ExhibitFrameProps {
   exhibit: ExhibitItem;
@@ -69,6 +74,8 @@ export function ExhibitFrame({
   brassHoverMaterial,
   matBoardMaterial,
 }: ExhibitFrameProps) {
+  const isZoneActive = useZoneActive();
+  const hasZoneActivated = useZoneEverActivated();
   const [hovered, setHovered] = useState(false);
   const [loadedImage, setLoadedImage] = useState<{
     src: string;
@@ -97,8 +104,37 @@ export function ExhibitFrame({
     };
   }, [hovered]);
 
+  const cachedImageTexture = useMemo(() => {
+    if (!hasZoneActivated || !imageSrc) return null;
+    const img = loadedImageElementCache.get(imageSrc);
+    if (!img) return null;
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    applyCoverUV(
+      tex,
+      img.naturalWidth || img.width || 1,
+      img.naturalHeight || img.height || 1,
+      innerW,
+      innerH
+    );
+    return tex;
+  }, [hasZoneActivated, imageSrc, innerW, innerH]);
+
   useEffect(() => {
-    if (!imageSrc) return;
+    return () => {
+      cachedImageTexture?.dispose();
+    };
+  }, [cachedImageTexture]);
+
+  useEffect(() => {
+    if (
+      !hasZoneActivated ||
+      !imageSrc ||
+      loadedImageElementCache.has(imageSrc)
+    ) {
+      return;
+    }
 
     let cancelled = false;
     let loadedTexture: THREE.Texture | null = null;
@@ -114,9 +150,10 @@ export function ExhibitFrame({
         }
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 4;
-        const img = tex.image as
-          | { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number }
-          | undefined;
+        const img = tex.image as HTMLImageElement | undefined;
+        if (img) {
+          loadedImageElementCache.set(imageSrc, img);
+        }
         applyCoverUV(
           tex,
           img?.naturalWidth || img?.width || 1,
@@ -141,10 +178,10 @@ export function ExhibitFrame({
         loadedTexture.dispose();
       }
     };
-  }, [imageSrc, innerW, innerH]);
+  }, [hasZoneActivated, imageSrc, innerW, innerH]);
 
   useEffect(() => {
-    if (!videoSrc) {
+    if (!hasZoneActivated || !videoSrc) {
       videoElementRef.current = null;
       return;
     }
@@ -197,17 +234,21 @@ export function ExhibitFrame({
       videoElementRef.current = null;
       tex.dispose();
     };
-  }, [videoSrc, innerW, innerH]);
+  }, [hasZoneActivated, videoSrc, innerW, innerH]);
+
+  useEffect(() => {
+    const video = videoElementRef.current;
+    if (!video) return;
+    if (!isZoneActive && !video.paused) {
+      video.pause();
+    }
+  }, [isZoneActive]);
 
   useFrame(() => {
     const video = videoElementRef.current;
     if (!video) return;
 
-    const store = useMuseumStore.getState();
-    const isRoomActive =
-      store.navigationMode === 'room' && store.activeRoomId === layout.roomId;
-    const shouldPlay = !document.hidden && isRoomActive;
-
+    const shouldPlay = isZoneActive && !document.hidden;
     if (shouldPlay && video.paused) {
       void video.play().catch(() => {
         // Ignore autoplay rejection before user gesture; frame retains poster/fallback.
@@ -218,7 +259,8 @@ export function ExhibitFrame({
   });
 
   const imageTexture =
-    imageSrc && loadedImage?.src === imageSrc ? loadedImage.texture : null;
+    cachedImageTexture ??
+    (imageSrc && loadedImage?.src === imageSrc ? loadedImage.texture : null);
   const videoTexture =
     videoSrc && loadedVideo?.src === videoSrc ? loadedVideo.texture : null;
 
@@ -426,7 +468,7 @@ export function ExhibitFrame({
       {active && (
         <pointLight
           position={[0, 1.55, 0.95]}
-          intensity={2.4}
+          intensity={isZoneActive ? 2.4 : 0}
           distance={4.8}
           decay={2}
           color="#FFE6BD"

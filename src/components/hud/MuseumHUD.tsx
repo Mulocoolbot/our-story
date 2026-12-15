@@ -37,7 +37,7 @@ function HubInteractionHint() {
         visible ? 'opacity-100' : 'opacity-0'
       }`}
     >
-      DRAG TO LOOK · CLICK DIRECTORY TO ENTER WING
+      CLICK DIRECTORY TO ENTER WING
     </p>
   );
 }
@@ -50,6 +50,9 @@ export function MuseumHUD() {
   const navigationMode = useMuseumStore((state) => state.navigationMode);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const nearestExhibitId = useMuseumStore((state) => state.nearestExhibitId);
+  const cameraZoneId = useMuseumStore((state) => state.cameraZoneId);
+  const cameraWasClamped = useMuseumStore((state) => state.cameraWasClamped);
+  const visibleZones = useMuseumStore((state) => state.visibleZones);
   const exteriorProgress = useMuseumStore((state) => state.exteriorProgress);
   const roomScrollProgress = useMuseumStore(
     (state) => state.roomScrollProgress
@@ -93,6 +96,9 @@ export function MuseumHUD() {
       data-active-room={activeRoomId ?? ''}
       data-nearest-exhibit={nearestExhibitId ?? ''}
       data-exterior-progress={exteriorProgress.toFixed(3)}
+      data-camera-zone={cameraZoneId}
+      data-camera-clipped={String(cameraWasClamped)}
+      data-visible-zones={visibleZones.join(',')}
       className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 text-[#F4F2EE] md:p-8"
     >
       <header className="flex items-start justify-between gap-4">

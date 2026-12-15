@@ -36,6 +36,9 @@ export interface MuseumState {
   inspectedExhibitId: string | null;
   nearestExhibitId: string | null;
   nearestExhibitIndex: number | null;
+  cameraZoneId: string;
+  cameraWasClamped: boolean;
+  visibleZones: string[];
   isMuted: boolean;
   audioReady: boolean;
 
@@ -58,6 +61,8 @@ export interface MuseumState {
   finishReturnToHub: () => void;
   setHasInteractedAudio: (interacted: boolean) => void;
   setNearestExhibit: (exhibitId: string | null, index: number | null) => void;
+  setCameraTelemetry: (zoneId: string, wasClamped: boolean) => void;
+  setVisibleZones: (zones: string[]) => void;
   setInspectedExhibitId: (exhibitId: string | null) => void;
   toggleMute: () => void;
   setMuted: (muted: boolean) => void;
@@ -172,6 +177,9 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
   inspectedExhibitId: null,
   nearestExhibitId: null,
   nearestExhibitIndex: null,
+  cameraZoneId: 'exterior',
+  cameraWasClamped: false,
+  visibleZones: ['exterior', 'hub'],
   isMuted: false,
   audioReady: false,
   hasEntered: false,
@@ -353,6 +361,24 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
         ? state
         : { nearestExhibitId: exhibitId, nearestExhibitIndex: index }
     ),
+
+  setCameraTelemetry: (zoneId: string, wasClamped: boolean) =>
+    set((state) =>
+      state.cameraZoneId === zoneId && state.cameraWasClamped === wasClamped
+        ? state
+        : { cameraZoneId: zoneId, cameraWasClamped: wasClamped }
+    ),
+
+  setVisibleZones: (zones: string[]) =>
+    set((state) => {
+      if (
+        state.visibleZones.length === zones.length &&
+        state.visibleZones.every((zoneId, idx) => zoneId === zones[idx])
+      ) {
+        return state;
+      }
+      return { visibleZones: zones };
+    }),
 
   setInspectedExhibitId: (exhibitId: string | null) =>
     set({ inspectedExhibitId: exhibitId }),

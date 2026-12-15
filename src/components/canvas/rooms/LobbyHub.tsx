@@ -15,6 +15,7 @@ import {
   type ComputedRoom,
 } from '@/lib/roomLayout';
 import { MuseumDirectoryMap } from '@/components/canvas/rooms/MuseumDirectoryMap';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { DustMotes } from '@/components/canvas/shaders/DustMotes';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
@@ -229,6 +230,7 @@ function getHubPortalPlacements(count: number): {
 }
 
 export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
+  const isZoneActive = useZoneActive();
   const storeLayout = useMuseumStore((state) => state.layout);
   const storeRooms = useMuseumStore((state) => state.rooms);
   const resolvedHub = hub ?? storeLayout.hub;
@@ -680,7 +682,7 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
       {/* Soft Non-Shadow PointLight illuminating the Directory Map */}
       <pointLight
         position={[localMapPos[0], 4.1, localMapPos[2] + 0.9]}
-        intensity={2.6}
+        intensity={isZoneActive ? 2.6 : 0}
         distance={10}
         decay={2}
         color="#F3D9B2"

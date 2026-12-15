@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 
 export type LightShaftVariant = 'skylight' | 'spotlight';
 
@@ -72,6 +73,7 @@ export function VolumetricLightShaft({
   color,
   opacity,
 }: VolumetricLightShaftProps) {
+  const isZoneActive = useZoneActive();
   const isSkylight = variant === 'skylight';
   const resolvedTopRadius = topRadius ?? (isSkylight ? 1.65 : 0.16);
   const resolvedBottomRadius = bottomRadius ?? (isSkylight ? 2.75 : 1.18);
@@ -113,6 +115,7 @@ export function VolumetricLightShaft({
   }, [geometry]);
 
   useFrame((state) => {
+    if (!isZoneActive) return;
     if (materialRef.current) {
       materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
     }

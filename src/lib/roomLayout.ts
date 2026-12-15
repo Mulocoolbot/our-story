@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   DEFAULT_FLOOR,
   type ExhibitAspectRatio,
@@ -6,6 +7,13 @@ import {
   type RoomConfig,
   type RoomType,
 } from '@/data/rooms.config';
+import {
+  type AABB,
+  CAMERA_RADIUS,
+  type SpatialWorldBounds,
+  type WalkableVolume,
+  clampInspectPosition,
+} from '@/lib/spatialCollision';
 
 export type Vec3 = [number, number, number];
 export type WallSide = 'left' | 'right';
@@ -48,11 +56,28 @@ export const WING_X_SPACING = 20.0;
 export const WING_CONNECTOR_GAP = 4.2;
 export const WING_Z_START = HUB_Z_END - WING_CONNECTOR_GAP;
 export const FLOOR_HEIGHT_STEP = 8.0;
+export const FLOOR_HEIGHT = FLOOR_HEIGHT_STEP;
 
 export const PORTAL_WIDTH = 3.0;
 export const PORTAL_HEIGHT = 3.4;
 export const PORTAL_WALL_OFFSET = 0.06;
 export const PORTAL_CAMERA_OFFSET = 4.4;
+
+const FACADE_WIDTH = 22.0;
+const FACADE_HEIGHT = 7.3;
+const FACADE_THICKNESS = 0.7;
+const EXTERIOR_PORTAL_WIDTH = 4.6;
+const EXTERIOR_PORTAL_HEIGHT = 4.2;
+const EXTERIOR_PILLAR_XS = [-6.8, -3.1, 3.1, 6.8] as const;
+const EXTERIOR_PILLAR_Z_OFFSET = 0.68;
+const EXTERIOR_PILLAR_HALF_SIZE = 0.4;
+const EXTERIOR_PILLAR_HEIGHT = 6.66;
+
+const HUB_PORTAL_HEIGHT = 3.5;
+const WALL_THICKNESS = 0.36;
+const DIRECTORY_MAP_HALF_WIDTH = 1.38;
+const DIRECTORY_MAP_HALF_DEPTH = 0.36;
+const DIRECTORY_MAP_HEIGHT = 2.72;
 
 export const ASPECT_RATIO_DIMENSIONS: Record<
   ExhibitAspectRatio,
@@ -117,6 +142,8 @@ export interface ComputedRoom {
   floor: number;
   centerX: number;
   floorY: number;
+  floorElevationY: number;
+  doorwayWaypoint: Vec3;
   config: RoomConfig;
   zStart: number;
   zEnd: number;
@@ -174,6 +201,7 @@ export interface MuseumLayout {
   exhibits: ComputedExhibit[];
   wishlistPortal: ComputedWishlistPortal | null;
   cameraWaypoints: ComputedCameraWaypoint[];
+  spatialBounds: SpatialWorldBounds;
   totalLength: number;
 }
 
@@ -187,6 +215,423 @@ export function getFrameDimensions(
   aspectRatio: ExhibitAspectRatio
 ): FrameDimensions {
   return ASPECT_RATIO_DIMENSIONS[aspectRatio];
+}
+
+export function getHubPortalPlacements(count: number): {
+  xs: number[];
+  portalWidth: number;
+} {
+  if (count <= 0) {
+    return { xs: [], portalWidth: 2.6 };
+  }
+  if (count === 1) {
+    return { xs: [0], portalWidth: 2.8 };
+  }
+  if (count === 2) {
+    return { xs: [-4.4, 4.4], portalWidth: 2.6 };
+  }
+  const minX = -5.2;
+  const maxX = 4.4;
+  const portalWidth = Math.min(2.6, 9.6 / count - 0.55);
+  const xs = Array.from(
+    { length: count },
+    (_, idx) => minX + (idx / (count - 1)) * (maxX - minX)
+  );
+  return { xs, portalWidth };
+}
+
+function buildSpatialWorldBounds(
+  exterior: ComputedExteriorLayout,
+  hub: ComputedHubLayout,
+  wings: readonly ComputedRoom[]
+): SpatialWorldBounds {
+  const walkableVolumes: WalkableVolume[] = [];
+  const obstacles: AABB[] = [];
+
+  walkableVolumes.push({
+    zoneId: 'exterior',
+    floor: DEFAULT_FLOOR,
+    bounds: {
+      id: 'walkable-exterior',
+      minX: -12.2,
+      maxX: 12.2,
+      minY: -0.36,
+      maxY: 12.0,
+      minZ: exterior.zEnd - CAMERA_RADIUS,
+      maxZ: exterior.zStart + CAMERA_RADIUS + 0.8,
+    },
+  });
+
+  walkableVolumes.push({
+    zoneId: 'hub',
+    floor: DEFAULT_FLOOR,
+    bounds: {
+      id: 'walkable-hub',
+      minX: -hub.width / 2,
+      maxX: hub.width / 2,
+      minY: 0,
+      maxY: hub.height,
+      minZ: hub.zEnd,
+      maxZ: hub.zStart + CAMERA_RADIUS,
+    },
+  });
+
+  const hasUpperFloor = wings.some((wing) => wing.floor >= 2);
+  if (hasUpperFloor) {
+    walkableVolumes.push({
+      zoneId: 'stair-f1-f2',
+      floor: DEFAULT_FLOOR,
+      bounds: {
+        id: 'walkable-stair-f1-f2',
+        minX: 5.4,
+        maxX: 7.26,
+        minY: 0,
+        maxY: FLOOR_HEIGHT + CORRIDOR_HEIGHT,
+        minZ: hub.zEnd - 2 * CAMERA_RADIUS,
+        maxZ: -4.4,
+      },
+    });
+  }
+
+  // Exterior facade walls framing the grand entrance portal
+  const facadeHalfW = FACADE_WIDTH / 2;
+  const portalHalfW = EXTERIOR_PORTAL_WIDTH / 2;
+  const facadeHalfT = FACADE_THICKNESS / 2;
+  const facadeMinZ = exterior.facadeZ - facadeHalfT;
+  const facadeMaxZ = exterior.facadeZ + facadeHalfT;
+
+  obstacles.push(
+    {
+      id: 'obstacle-facade-wall-left',
+      minX: -facadeHalfW,
+      maxX: -portalHalfW,
+      minY: 0,
+      maxY: FACADE_HEIGHT,
+      minZ: facadeMinZ,
+      maxZ: facadeMaxZ,
+    },
+    {
+      id: 'obstacle-facade-wall-right',
+      minX: portalHalfW,
+      maxX: facadeHalfW,
+      minY: 0,
+      maxY: FACADE_HEIGHT,
+      minZ: facadeMinZ,
+      maxZ: facadeMaxZ,
+    },
+    {
+      id: 'obstacle-facade-lintel',
+      minX: -portalHalfW,
+      maxX: portalHalfW,
+      minY: EXTERIOR_PORTAL_HEIGHT,
+      maxY: FACADE_HEIGHT,
+      minZ: facadeMinZ,
+      maxZ: facadeMaxZ,
+    }
+  );
+
+  // Exterior 4 main facade pillars
+  const pillarCenterZ = exterior.facadeZ + EXTERIOR_PILLAR_Z_OFFSET;
+  EXTERIOR_PILLAR_XS.forEach((px, idx) => {
+    obstacles.push({
+      id: `obstacle-facade-pillar-${idx}`,
+      minX: px - EXTERIOR_PILLAR_HALF_SIZE,
+      maxX: px + EXTERIOR_PILLAR_HALF_SIZE,
+      minY: 0,
+      maxY: EXTERIOR_PILLAR_HEIGHT,
+      minZ: pillarCenterZ - EXTERIOR_PILLAR_HALF_SIZE,
+      maxZ: pillarCenterZ + EXTERIOR_PILLAR_HALF_SIZE,
+    });
+  });
+
+  // Hub side walls and corner pilasters (world coordinates)
+  const hubHalfW = hub.width / 2;
+  obstacles.push(
+    {
+      id: 'obstacle-hub-wall-west',
+      minX: -hubHalfW - WALL_THICKNESS,
+      maxX: -hubHalfW,
+      minY: 0,
+      maxY: hub.height,
+      minZ: hub.zEnd,
+      maxZ: facadeMinZ,
+    },
+    {
+      id: 'obstacle-hub-wall-east',
+      minX: hubHalfW,
+      maxX: hubHalfW + WALL_THICKNESS,
+      minY: 0,
+      maxY: hub.height,
+      minZ: hub.zEnd,
+      maxZ: facadeMinZ,
+    }
+  );
+
+  const pilasterX = hubHalfW - 0.45;
+  const pilasterHalf = 0.29;
+  const hubFrontPilasterZ = hub.origin[2] + (7.65 - 0.5);
+  const hubBackPilasterZ = hub.zEnd + 0.55;
+  const hubPilasterCoords: Array<[number, number]> = [
+    [-pilasterX, hubFrontPilasterZ],
+    [pilasterX, hubFrontPilasterZ],
+    [-pilasterX, hubBackPilasterZ],
+    [pilasterX, hubBackPilasterZ],
+  ];
+  hubPilasterCoords.forEach(([px, pz], idx) => {
+    obstacles.push({
+      id: `obstacle-hub-pilaster-${idx}`,
+      minX: px - pilasterHalf,
+      maxX: px + pilasterHalf,
+      minY: 0,
+      maxY: hub.height,
+      minZ: pz - pilasterHalf,
+      maxZ: pz + pilasterHalf,
+    });
+  });
+
+  // Centerpiece 3D Museum Directory Map
+  obstacles.push({
+    id: 'obstacle-directory-map',
+    minX: hub.mapPosition[0] - DIRECTORY_MAP_HALF_WIDTH,
+    maxX: hub.mapPosition[0] + DIRECTORY_MAP_HALF_WIDTH,
+    minY: 0,
+    maxY: DIRECTORY_MAP_HEIGHT,
+    minZ: hub.mapPosition[2] - DIRECTORY_MAP_HALF_DEPTH,
+    maxZ: hub.mapPosition[2] + DIRECTORY_MAP_HALF_DEPTH,
+  });
+
+  // Hub back wall segmented around Floor 1 wing portals
+  const floor1Wings = wings.filter((wing) => wing.floor === DEFAULT_FLOOR);
+  const { xs: portalXs, portalWidth } = getHubPortalPlacements(
+    floor1Wings.length
+  );
+  const effectivePortalHalfW = Math.max(
+    portalWidth / 2,
+    CAMERA_RADIUS + 0.25
+  );
+  const backWallMinZ = hub.zEnd - WALL_THICKNESS / 2;
+  const backWallMaxZ = hub.zEnd + WALL_THICKNESS / 2;
+
+  if (floor1Wings.length === 0) {
+    obstacles.push({
+      id: 'obstacle-hub-back-wall-0',
+      minX: -hubHalfW,
+      maxX: hubHalfW,
+      minY: 0,
+      maxY: hub.height,
+      minZ: backWallMinZ,
+      maxZ: backWallMaxZ,
+    });
+  } else {
+    const portalOpenings = floor1Wings
+      .map((wing, idx) => {
+        const px = portalXs[idx] ?? 0;
+        return {
+          wingId: wing.id,
+          minX: Math.max(-hubHalfW, px - effectivePortalHalfW),
+          maxX: Math.min(hubHalfW, px + effectivePortalHalfW),
+        };
+      })
+      .sort((a, b) => a.minX - b.minX);
+
+    let cursorX = -hubHalfW;
+    let wallSegmentIndex = 0;
+
+    for (const opening of portalOpenings) {
+      if (opening.minX > cursorX + 0.05) {
+        obstacles.push({
+          id: `obstacle-hub-back-wall-${wallSegmentIndex++}`,
+          minX: cursorX,
+          maxX: opening.minX,
+          minY: 0,
+          maxY: hub.height,
+          minZ: backWallMinZ,
+          maxZ: backWallMaxZ,
+        });
+      }
+
+      const lintelMinX = Math.max(cursorX, opening.minX);
+      if (opening.maxX > lintelMinX + 0.05) {
+        obstacles.push({
+          id: `obstacle-hub-portal-lintel-${opening.wingId}`,
+          minX: lintelMinX,
+          maxX: opening.maxX,
+          minY: HUB_PORTAL_HEIGHT,
+          maxY: hub.height,
+          minZ: backWallMinZ,
+          maxZ: backWallMaxZ,
+        });
+      }
+
+      cursorX = Math.max(cursorX, opening.maxX);
+    }
+
+    if (cursorX < hubHalfW - 0.05) {
+      obstacles.push({
+        id: `obstacle-hub-back-wall-${wallSegmentIndex}`,
+        minX: cursorX,
+        maxX: hubHalfW,
+        minY: 0,
+        maxY: hub.height,
+        minZ: backWallMinZ,
+        maxZ: backWallMaxZ,
+      });
+    }
+  }
+
+  // Wing corridors, walkable room volumes, and wing structural obstacles
+  const floor1PortalXById = new Map<string, number>();
+  floor1Wings.forEach((wing, idx) => {
+    floor1PortalXById.set(wing.id, portalXs[idx] ?? 0);
+  });
+
+  for (const room of wings) {
+    const corridorHalfW = CORRIDOR_WIDTH / 2;
+    const corridorMinX =
+      room.floor === DEFAULT_FLOOR
+        ? Math.min(
+            (floor1PortalXById.get(room.id) ?? 0) - effectivePortalHalfW,
+            room.centerX - corridorHalfW
+          )
+        : Math.min(room.centerX - corridorHalfW, 5.4);
+    const corridorMaxX =
+      room.floor === DEFAULT_FLOOR
+        ? Math.max(
+            (floor1PortalXById.get(room.id) ?? 0) + effectivePortalHalfW,
+            room.centerX + corridorHalfW
+          )
+        : Math.max(room.centerX + corridorHalfW, 7.26);
+
+    walkableVolumes.push({
+      zoneId: `corridor-${room.id}`,
+      floor: room.floor,
+      bounds: {
+        id: `walkable-corridor-${room.id}`,
+        minX: corridorMinX,
+        maxX: corridorMaxX,
+        minY: room.floorElevationY,
+        maxY: room.floorElevationY + CORRIDOR_HEIGHT,
+        minZ: room.zStart - 2 * CAMERA_RADIUS,
+        maxZ: hub.zEnd + 2 * CAMERA_RADIUS,
+      },
+    });
+
+    const roomHalfW = room.width / 2;
+    const roomMinX = room.centerX - roomHalfW;
+    const roomMaxX = room.centerX + roomHalfW;
+    const roomMinY = room.floorElevationY;
+    const roomMaxY = room.floorElevationY + room.height;
+
+    walkableVolumes.push({
+      zoneId: room.id,
+      floor: room.floor,
+      bounds: {
+        id: `walkable-${room.id}`,
+        minX: roomMinX,
+        maxX: roomMaxX,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: room.zEnd,
+        maxZ: room.zStart,
+      },
+    });
+
+    // Wing outer side walls and back wall
+    obstacles.push(
+      {
+        id: `obstacle-${room.id}-wall-west`,
+        minX: roomMinX - WALL_THICKNESS,
+        maxX: roomMinX,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: room.zEnd,
+        maxZ: room.zStart,
+      },
+      {
+        id: `obstacle-${room.id}-wall-east`,
+        minX: roomMaxX,
+        maxX: roomMaxX + WALL_THICKNESS,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: room.zEnd,
+        maxZ: room.zStart,
+      },
+      {
+        id: `obstacle-${room.id}-wall-back`,
+        minX: roomMinX - WALL_THICKNESS,
+        maxX: roomMaxX + WALL_THICKNESS,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: room.zEnd - WALL_THICKNESS,
+        maxZ: room.zEnd,
+      }
+    );
+
+    // Front entry wall with archway opening
+    const frontMinZ = room.zStart - WALL_THICKNESS / 2;
+    const frontMaxZ = room.zStart + WALL_THICKNESS / 2;
+    obstacles.push(
+      {
+        id: `obstacle-${room.id}-front-wall-left`,
+        minX: roomMinX,
+        maxX: room.centerX - corridorHalfW,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: frontMinZ,
+        maxZ: frontMaxZ,
+      },
+      {
+        id: `obstacle-${room.id}-front-wall-right`,
+        minX: room.centerX + corridorHalfW,
+        maxX: roomMaxX,
+        minY: roomMinY,
+        maxY: roomMaxY,
+        minZ: frontMinZ,
+        maxZ: frontMaxZ,
+      },
+      {
+        id: `obstacle-${room.id}-front-wall-lintel`,
+        minX: room.centerX - corridorHalfW,
+        maxX: room.centerX + corridorHalfW,
+        minY: roomMinY + CORRIDOR_HEIGHT,
+        maxY: roomMaxY,
+        minZ: frontMinZ,
+        maxZ: frontMaxZ,
+      }
+    );
+
+    // Bay boundary pilasters along west and east wing walls
+    const bayCount = Math.max(1, room.exhibits.length);
+    for (let b = 0; b <= bayCount; b++) {
+      const bz = room.zStart - ENTRY_ZONE_LENGTH - b * BAY_SPACING;
+      obstacles.push(
+        {
+          id: `obstacle-${room.id}-pilaster-${b}-west`,
+          minX: roomMinX,
+          maxX: roomMinX + 0.28,
+          minY: roomMinY,
+          maxY: roomMaxY,
+          minZ: bz - 0.21,
+          maxZ: bz + 0.21,
+        },
+        {
+          id: `obstacle-${room.id}-pilaster-${b}-east`,
+          minX: roomMaxX - 0.28,
+          maxX: roomMaxX,
+          minY: roomMinY,
+          maxY: roomMaxY,
+          minZ: bz - 0.21,
+          maxZ: bz + 0.21,
+        }
+      );
+    }
+  }
+
+  return {
+    cameraRadius: CAMERA_RADIUS,
+    walkableVolumes,
+    obstacles,
+  };
 }
 
 function buildExteriorLayout(): ComputedExteriorLayout {
@@ -275,6 +720,7 @@ export function computeMuseumLayout(
       exhibits: [],
       wishlistPortal: null,
       cameraWaypoints,
+      spatialBounds: buildSpatialWorldBounds(exterior, hub, []),
       totalLength: exterior.length + hub.length,
     };
   }
@@ -296,7 +742,7 @@ export function computeMuseumLayout(
   >();
   for (const [floor, floorRooms] of roomsByFloor.entries()) {
     const count = floorRooms.length;
-    const floorY = (floor - 1) * FLOOR_HEIGHT_STEP;
+    const floorY = (floor - 1) * FLOOR_HEIGHT;
 
     for (let slotIdx = 0; slotIdx < count; slotIdx++) {
       const centerX = (slotIdx - (count - 1) / 2) * WING_X_SPACING;
@@ -413,6 +859,8 @@ export function computeMuseumLayout(
       floor,
       centerX,
       floorY,
+      floorElevationY: floorY,
+      doorwayWaypoint: [centerX, floorY + CAMERA_EYE_Y, zStart],
       config,
       zStart,
       zEnd,
@@ -454,6 +902,32 @@ export function computeMuseumLayout(
     lookAt: [lastWing.centerX, lastWing.floorY + 1.85, lastWing.zEnd],
   };
 
+  const spatialBounds = buildSpatialWorldBounds(exterior, hub, computedWings);
+  const volumeByZoneId = new Map<string, WalkableVolume>(
+    spatialBounds.walkableVolumes.map((volume) => [volume.zoneId, volume])
+  );
+  const inspectScratch = new THREE.Vector3();
+
+  for (const wing of computedWings) {
+    const roomVolume = volumeByZoneId.get(wing.id);
+    if (!roomVolume) continue;
+
+    for (const exhibit of wing.exhibits) {
+      inspectScratch.set(...exhibit.inspectCameraPos);
+      clampInspectPosition(
+        inspectScratch,
+        roomVolume,
+        spatialBounds,
+        inspectScratch
+      );
+      exhibit.inspectCameraPos = [
+        inspectScratch.x,
+        inspectScratch.y,
+        inspectScratch.z,
+      ];
+    }
+  }
+
   return {
     exterior,
     hub,
@@ -463,6 +937,7 @@ export function computeMuseumLayout(
     exhibits: allExhibits,
     wishlistPortal,
     cameraWaypoints,
+    spatialBounds,
     totalLength: Math.abs(minZEnd - exterior.zStart),
   };
 }

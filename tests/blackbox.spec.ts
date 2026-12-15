@@ -30,14 +30,26 @@ const WING_B_ROW_CANDIDATES: ReadonlyArray<[number, number]> = [
   [0.5, 0.66],
 ];
 
-const EXHIBIT_WALL_CANDIDATES: ReadonlyArray<[number, number]> = [
-  [0.5, 0.47],
-  [0.42, 0.47],
-  [0.58, 0.47],
-  [0.34, 0.47],
-  [0.66, 0.47],
-  [0.5, 0.4],
-  [0.5, 0.54],
+const LEFT_EXHIBIT_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.18, 0.47],
+  [0.12, 0.47],
+  [0.24, 0.47],
+  [0.08, 0.47],
+  [0.32, 0.47],
+  [0.15, 0.42],
+  [0.15, 0.52],
+  [0.06, 0.47],
+];
+
+const RIGHT_EXHIBIT_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.82, 0.47],
+  [0.88, 0.47],
+  [0.76, 0.47],
+  [0.92, 0.47],
+  [0.68, 0.47],
+  [0.85, 0.42],
+  [0.85, 0.52],
+  [0.94, 0.47],
 ];
 
 function attachErrorCollectors(page: Page): ErrorCollectors {
@@ -329,7 +341,9 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-05: Click & Drag Look-Around Stability', async ({ page }) => {
+  test('TC-05: Fixed-Rail Drag Safety & Collision Integrity', async ({
+    page,
+  }) => {
     test.setTimeout(90_000);
     const errors = attachErrorCollectors(page);
 
@@ -338,14 +352,18 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
     const hud = getHud(page);
     await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
 
     // Drag directly over the center of the canvas (over the 3D Directory Map)
     await dragLookAround(page, 140, 45, 14);
     await page.waitForTimeout(300);
 
-    // Must NOT trigger an accidental click into a wing or open InspectDrawer
+    // Must NOT trigger an accidental click into a wing, open InspectDrawer, or clip
     await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
     await expect(hud).toHaveAttribute('data-active-room', '');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
     await expect(page.locator('aside[role="dialog"]')).toHaveCount(0);
     await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
 
@@ -439,22 +457,26 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       name: /Progres perjalanan ruangan/i,
     });
 
-    // 1. Scroll to wing-a-ex-01 (left wall, IMAGE)
+    // 1. Scroll to wing-a-ex-01 (left wall, IMAGE) and let adaptive yaw frame it
+    const canvasBox = await getCanvasBox(page);
+    await page.mouse.move(
+      canvasBox.x + canvasBox.width / 2,
+      canvasBox.y + canvasBox.height / 2
+    );
+
     await expect
       .poll(
         async () => {
-          await scrollCanvasWheel(page, 180, 1, 120);
+          await page.mouse.wheel(0, 140);
+          await page.waitForTimeout(100);
           return hud.getAttribute('data-nearest-exhibit');
         },
-        { timeout: 20_000 }
+        { timeout: 25_000, intervals: [120] }
       )
       .toBe('wing-a-ex-01');
 
-    // Step closer to the bay center then drag right to face LEFT wall frame
-    await scrollCanvasWheel(page, 200, 1, 120);
-    await dragLookAround(page, 390, 0, 12);
-    await page.waitForTimeout(700);
-    await hoverAndClickCanvasPoint(page, EXHIBIT_WALL_CANDIDATES);
+    await page.waitForTimeout(800);
+    await hoverAndClickCanvasPoint(page, LEFT_EXHIBIT_CANDIDATES);
 
     await expect(drawer).toBeVisible();
     await expect(drawer).toContainText('W1-01');
@@ -470,14 +492,20 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       await progressBar.getAttribute('aria-valuenow')
     );
 
-    // 2. Scroll to wing-a-ex-02 (right wall, VIDEO)
+    // 2. Scroll to wing-a-ex-02 (right wall, VIDEO) and let adaptive yaw frame it
+    await page.mouse.move(
+      canvasBox.x + canvasBox.width / 2,
+      canvasBox.y + canvasBox.height / 2
+    );
+
     await expect
       .poll(
         async () => {
-          await scrollCanvasWheel(page, 180, 1, 120);
+          await page.mouse.wheel(0, 140);
+          await page.waitForTimeout(100);
           return hud.getAttribute('data-nearest-exhibit');
         },
-        { timeout: 20_000 }
+        { timeout: 25_000, intervals: [120] }
       )
       .toBe('wing-a-ex-02');
 
@@ -486,11 +514,8 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     );
     expect(progressAtEx2).toBeGreaterThan(progressAfterEx1);
 
-    // Step closer to the bay center then drag left to face RIGHT wall frame
-    await scrollCanvasWheel(page, 140, 1, 120);
-    await dragLookAround(page, -390, 0, 12);
-    await page.waitForTimeout(700);
-    await hoverAndClickCanvasPoint(page, EXHIBIT_WALL_CANDIDATES);
+    await page.waitForTimeout(800);
+    await hoverAndClickCanvasPoint(page, RIGHT_EXHIBIT_CANDIDATES);
 
     await expect(drawer).toBeVisible();
     await expect(drawer).toContainText('W1-02');
@@ -883,5 +908,288 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       authenticated: false,
       curator: null,
     });
+  });
+
+  test('TC-17: Zero Wall Clipping — Collision Integrity Audit', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-camera-zone', 'exterior');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    // Exterior -> Hub
+    await scrollExteriorToHub(page);
+    await expect(hud).toHaveAttribute('data-camera-zone', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    // Hub -> Wing 01
+    await enterWingFromHub(page, 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    // Scroll 0% -> 100% through Wing 01 and verify zero clipping along the rail
+    for (let step = 0; step < 12; step++) {
+      await scrollCanvasWheel(page, 220, 1, 110);
+      await expect(hud).toHaveAttribute('data-camera-zone', 'wing-a-sample');
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    }
+
+    // Step back from room end to the viewing position in front of wing-a-ex-03 (left wall)
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+    await expect
+      .poll(
+        async () => {
+          await scrollCanvasWheel(page, -140, 1, 100);
+          const nearest = await hud.getAttribute('data-nearest-exhibit');
+          const pct = Number(await progressBar.getAttribute('aria-valuenow'));
+          return nearest === 'wing-a-ex-03' && pct <= 72;
+        },
+        { timeout: 20_000 }
+      )
+      .toBe(true);
+    await page.waitForTimeout(750);
+    await hoverAndClickCanvasPoint(page, LEFT_EXHIBIT_CANDIDATES);
+
+    const drawer = page.locator('aside[role="dialog"]');
+    await expect(drawer).toBeVisible();
+    await expect(hud).toHaveAttribute('data-camera-zone', 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await page.waitForTimeout(450);
+
+    // Return to Hub -> Wing 02
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    await page.waitForTimeout(500);
+
+    await enterWingFromHub(page, 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-18: Mobile Pure Touch Vertical Scroll', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const page = await mobileContext.newPage();
+      const errors = attachErrorCollectors(page);
+
+      await page.goto('/', { waitUntil: 'load' });
+      const box = await getCanvasBox(page);
+      const hud = getHud(page);
+
+      const initialProgress = Number(
+        await hud.getAttribute('data-exterior-progress')
+      );
+      expect(initialProgress).toBeLessThanOrEqual(0.05);
+
+      const cdp = await mobileContext.newCDPSession(page);
+      const centerX = Math.round(box.x + box.width * 0.5);
+      const startY = Math.round(box.y + box.height * 0.72);
+      const endY = Math.round(box.y + box.height * 0.18);
+      const steps = 12;
+
+      // Two upward finger swipes to drive smooth forward movement along the exterior rail
+      for (let swipe = 0; swipe < 2; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: centerX, y: startY }],
+        });
+        for (let s = 1; s <= steps; s++) {
+          const y = Math.round(startY + ((endY - startY) * s) / steps);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: centerX, y }],
+          });
+          await page.waitForTimeout(18);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await page.waitForTimeout(220);
+      }
+
+      await page.waitForTimeout(550);
+
+      const afterSwipeProgress = Number(
+        await hud.getAttribute('data-exterior-progress')
+      );
+      expect(afterSwipeProgress).toBeGreaterThan(initialProgress + 0.08);
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+      const fitsMobileViewport = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsMobileViewport).toBe(true);
+      await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+      assertNoRuntimeErrors(errors);
+    } finally {
+      await mobileContext.close();
+    }
+  });
+
+  test('TC-19: Smart POV Visibility Culling & 1.5s Hysteresis', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+
+    const hud = getHud(page);
+    await enterWingFromHub(page, 'wing-a-sample');
+
+    // Wait past the 1500ms hysteresis delay so out-of-POV zones are culled
+    await page.waitForTimeout(2200);
+
+    await expect
+      .poll(
+        async () => {
+          const raw = (await hud.getAttribute('data-visible-zones')) ?? '';
+          return raw.split(',').filter(Boolean);
+        },
+        { timeout: 10_000 }
+      )
+      .toContain('wing-a-sample');
+
+    const culledZonesRaw =
+      (await hud.getAttribute('data-visible-zones')) ?? '';
+    const culledZones = culledZonesRaw.split(',').filter(Boolean);
+    expect(culledZones).toContain('wing-a-sample');
+    expect(culledZones).not.toContain('exterior');
+    expect(culledZones).not.toContain('wing-b-sample');
+
+    // Return to Hub and confirm Hub immediately becomes visible again
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+
+    const hubZonesRaw = (await hud.getAttribute('data-visible-zones')) ?? '';
+    const hubZones = hubZonesRaw.split(',').filter(Boolean);
+    expect(hubZones).toContain('hub');
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-20: Zero Regression Security & Full Stability', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = attachErrorCollectors(page);
+
+    const museumHydrationPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/museum') && res.request().method() === 'GET'
+    );
+    const authHydrationPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/auth/me') && res.request().method() === 'GET'
+    );
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (
+        window as unknown as { __lostCount?: number }
+      ).__lostCount = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (
+          window as unknown as { __lostCount?: number }
+        ).__lostCount =
+          ((window as unknown as { __lostCount?: number }).__lostCount ?? 0) +
+          1;
+      });
+    });
+
+    const [museumRes, authRes] = await Promise.all([
+      museumHydrationPromise,
+      authHydrationPromise,
+    ]);
+    expect(museumRes.status()).toBe(200);
+    expect(authRes.status()).toBe(200);
+
+    // Public isolation checks
+    await expect(
+      page.getByRole('button', { name: /CURATOR STUDIO/i })
+    ).toHaveCount(0);
+    await expect(
+      page.locator('aside[aria-label="Curator Studio"]')
+    ).toHaveCount(0);
+    await expect(page.locator('a[href="/curator"]')).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+
+    // Unauthenticated API write protection checks
+    const postRoom = await page.request.post('/api/rooms', {
+      data: {
+        code: 'WING 98',
+        title: 'PROBE',
+        locationTag: 'FLOOR 01 — PROBE',
+      },
+    });
+    expect(postRoom.status()).toBe(401);
+
+    const postExhibit = await page.request.post('/api/exhibits', {
+      data: {
+        roomId: 'wing-a-sample',
+        code: 'W1-98',
+        title: 'PROBE',
+        mediaType: 'image',
+        aspectRatio: '4:5',
+      },
+    });
+    expect(postExhibit.status()).toBe(401);
+
+    const postUpload = await page.request.post('/api/upload', {
+      multipart: {
+        file: {
+          name: 'probe.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        },
+      },
+    });
+    expect(postUpload.status()).toBe(401);
+
+    // Scroll stability & zero context loss
+    await scrollCanvasWheel(page, 220, 4, 120);
+    const contextLostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount?: number }).__lostCount ?? 0
+    );
+    expect(contextLostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
   });
 });

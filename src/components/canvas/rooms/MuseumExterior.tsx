@@ -7,6 +7,7 @@ import {
   createMuseumMaterialSet,
 } from '@/lib/museumMaterials';
 import { ComputedExteriorLayout, MUSEUM_LAYOUT } from '@/lib/roomLayout';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 
 export interface MuseumExteriorProps {
@@ -29,6 +30,7 @@ const ENTRANCE_STEPS = [
 ] as const;
 
 export function MuseumExterior({ exterior }: MuseumExteriorProps) {
+  const isZoneActive = useZoneActive();
   const resolved = exterior ?? MUSEUM_LAYOUT.exterior;
 
   const floorMaps = useTexture({
@@ -342,7 +344,7 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         {/* Soft Canopy Accent PointLight illuminating Facade & Steps */}
         <pointLight
           position={[0, 5.2, 1.8]}
-          intensity={2.8}
+          intensity={isZoneActive ? 2.8 : 0}
           distance={15}
           decay={2}
           color="#F2D7AB"

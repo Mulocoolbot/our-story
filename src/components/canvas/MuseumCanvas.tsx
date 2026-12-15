@@ -1,6 +1,13 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Canvas } from '@react-three/fiber';
 import { AdaptiveDpr, Preload } from '@react-three/drei';
 import {
@@ -11,9 +18,11 @@ import {
 } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
+import type { AABB } from '@/lib/spatialCollision';
 import { useMuseumStore } from '@/store/useMuseumStore';
 import { CameraRig } from './CameraRig';
 import { Lighting } from './Lighting';
+import { VisibilityManager, VisibilityZone } from './VisibilityZone';
 import { DynamicGalleryWing } from './rooms/DynamicGalleryWing';
 import { LobbyHub } from './rooms/LobbyHub';
 import { MuseumExterior } from './rooms/MuseumExterior';
@@ -41,13 +50,36 @@ function disposeSceneResources(scene: THREE.Scene) {
 export function MuseumCanvas() {
   const [contextLost, setContextLost] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
-  const navigationMode = useMuseumStore((state) => state.navigationMode);
-  const activeRoomId = useMuseumStore((state) => state.activeRoomId);
-  const targetRoomId = useMuseumStore((state) => state.targetRoomId);
   const layout = useMuseumStore((state) => state.layout);
   const rooms = useMuseumStore((state) => state.rooms);
 
-  const showExteriorAndHub = navigationMode !== 'room';
+  const boundsByZoneId = useMemo(() => {
+    const map = new Map<string, AABB>();
+    for (const volume of layout.spatialBounds.walkableVolumes) {
+      map.set(volume.zoneId, volume.bounds);
+    }
+    return map;
+  }, [layout]);
+
+  const exteriorBounds: AABB = boundsByZoneId.get('exterior') ?? {
+    id: 'walkable-exterior',
+    minX: -layout.exterior.width / 2,
+    maxX: layout.exterior.width / 2,
+    minY: -0.36,
+    maxY: 12,
+    minZ: layout.exterior.zEnd,
+    maxZ: layout.exterior.zStart,
+  };
+
+  const hubBounds: AABB = boundsByZoneId.get('hub') ?? {
+    id: 'walkable-hub',
+    minX: -layout.hub.width / 2,
+    maxX: layout.hub.width / 2,
+    minY: 0,
+    maxY: layout.hub.height,
+    minZ: layout.hub.zEnd,
+    maxZ: layout.hub.zStart,
+  };
 
   useEffect(() => {
     return () => {
@@ -116,8 +148,9 @@ export function MuseumCanvas() {
   }
 
   return (
-    <div className="fixed inset-0 z-0 h-screen w-screen touch-none bg-[#0E0D0C]">
+    <div className="fixed inset-0 z-0 h-screen w-screen touch-none overscroll-none bg-[#0E0D0C]">
       <Canvas
+        className="touch-none overscroll-none"
         shadows="percentage"
         dpr={[1, 1.5]}
         camera={{
@@ -138,31 +171,48 @@ export function MuseumCanvas() {
         <Lighting />
         <CameraRig />
 
-        <Suspense fallback={null}>
-          <group visible={showExteriorAndHub}>
-            <MuseumExterior exterior={layout.exterior} />
-            <LobbyHub
-              hub={layout.hub}
-              wings={layout.wings}
-              rooms={rooms}
-            />
-          </group>
-          {layout.wings.map((room) => {
-            const isWingVisible =
-              navigationMode === 'room'
-                ? room.id === activeRoomId
-                : navigationMode === 'transitioning' &&
-                  (room.id === targetRoomId || room.id === activeRoomId);
-            return (
-              <group key={room.id} visible={isWingVisible}>
-                <DynamicGalleryWing
-                  room={room}
-                  wishlistPortal={layout.wishlistPortal}
-                />
-              </group>
-            );
-          })}
-        </Suspense>
+        <VisibilityManager>
+          <Suspense fallback={null}>
+            <VisibilityZone
+              zoneId="exterior"
+              bounds={exteriorBounds}
+              initialVisible
+            >
+              <MuseumExterior exterior={layout.exterior} />
+            </VisibilityZone>
+            <VisibilityZone zoneId="hub" bounds={hubBounds} initialVisible>
+              <LobbyHub
+                hub={layout.hub}
+                wings={layout.wings}
+                rooms={rooms}
+              />
+            </VisibilityZone>
+            {layout.wings.map((room) => {
+              const roomBounds: AABB = boundsByZoneId.get(room.id) ?? {
+                id: `walkable-${room.id}`,
+                minX: room.centerX - room.width / 2,
+                maxX: room.centerX + room.width / 2,
+                minY: room.floorElevationY,
+                maxY: room.floorElevationY + room.height,
+                minZ: room.zEnd,
+                maxZ: room.zStart,
+              };
+              return (
+                <VisibilityZone
+                  key={room.id}
+                  zoneId={room.id}
+                  bounds={roomBounds}
+                  initialVisible={false}
+                >
+                  <DynamicGalleryWing
+                    room={room}
+                    wishlistPortal={layout.wishlistPortal}
+                  />
+                </VisibilityZone>
+              );
+            })}
+          </Suspense>
+        </VisibilityManager>
 
         <EffectComposer multisampling={0}>
           <Bloom

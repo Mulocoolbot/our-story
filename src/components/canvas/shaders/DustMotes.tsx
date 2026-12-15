@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 
 export interface DustMotesProps {
   count?: number;
@@ -83,6 +84,7 @@ export function DustMotes({
   color = '#F2DEC0',
   opacity = 0.38,
 }: DustMotesProps) {
+  const isZoneActive = useZoneActive();
   const safeCount = Math.min(180, Math.max(120, Math.round(count)));
   const [bx, by, bz] = bounds;
 
@@ -131,6 +133,7 @@ export function DustMotes({
   }, [geometry]);
 
   useFrame((state) => {
+    if (!isZoneActive) return;
     if (materialRef.current) {
       materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
     }
