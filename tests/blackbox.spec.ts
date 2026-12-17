@@ -593,33 +593,16 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-10: Legacy /wishlist Route Integrity', async ({ page }) => {
+  test('TC-10: Legacy /wishlist Route Redirect to /', async ({ page }) => {
     const errors = attachErrorCollectors(page);
 
     await page.goto('/wishlist', { waitUntil: 'load' });
+    await expect(page).toHaveURL(/\/$/);
     await expect(
       page.getByRole('heading', { name: 'THE FUTURE PAVILION' })
-    ).toBeVisible();
-
-    const stats = page.locator('dl[aria-label="Statistik Ledger Wishlist"]');
-    await expect(stats).toContainText('TOTAL');
-    await expect(stats).toContainText('00');
-    await expect(
-      page.getByText('LEDGER 000 — NO ENTRIES RECORDED YET')
-    ).toBeVisible();
+    ).toHaveCount(0);
 
     await page.goto('/wishlist?preview=sample', { waitUntil: 'load' });
-    await expect(page.getByText('PREVIEW MODE')).toBeVisible();
-    const cards = page.locator('article');
-    await expect(cards).toHaveCount(3);
-    await expect(cards.nth(0)).toContainText('WL-001');
-    await expect(cards.nth(1)).toContainText('WL-002');
-    await expect(cards.nth(2)).toContainText('WL-003');
-
-    await page
-      .locator('header')
-      .getByRole('link', { name: /RETURN TO MUSEUM/i })
-      .click();
     await expect(page).toHaveURL(/\/$/);
 
     await getCanvasBox(page);
@@ -698,16 +681,13 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     await enterWingFromHub(page, 'wing-b-sample');
     await scrollCanvasWheel(page, 200, 2, 120);
 
-    // Navigate away to /wishlist (unmounts Canvas & disposes GPU resources) and return
-    await page.goto('/wishlist', { waitUntil: 'load' });
+    // Navigate away to /curator (unmounts Canvas & disposes GPU resources) and return
+    await page.goto('/curator', { waitUntil: 'load' });
     await expect(
-      page.getByRole('heading', { name: 'THE FUTURE PAVILION' })
+      page.getByRole('heading', { name: 'CURATOR ACCESS' })
     ).toBeVisible();
 
-    await page
-      .locator('header')
-      .getByRole('link', { name: /RETURN TO MUSEUM/i })
-      .click();
+    await page.goto('/', { waitUntil: 'load' });
     await expect(page).toHaveURL(/\/$/);
 
     await getCanvasBox(page);
@@ -1362,6 +1342,268 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       .toBe('room');
     await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
     await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-24: Wishlist API Strict Private Protection — 401', async ({
+    page,
+  }) => {
+    const getList = await page.request.get('/api/wishlist');
+    expect(getList.status()).toBe(401);
+
+    const postItem = await page.request.post('/api/wishlist', {
+      data: {
+        title: 'Unauthorized Probe',
+        location: 'Private Archive',
+        category: 'place',
+        targetNote: 'Should never be accepted without curator session.',
+      },
+    });
+    expect(postItem.status()).toBe(401);
+
+    const patchItem = await page.request.patch('/api/wishlist/nonexistent', {
+      data: { status: 'unlocked' },
+    });
+    expect(patchItem.status()).toBe(401);
+
+    const deleteItem = await page.request.delete('/api/wishlist/nonexistent');
+    expect(deleteItem.status()).toBe(401);
+
+    const getItem = await page.request.get('/api/wishlist/nonexistent');
+    expect(getItem.status()).toBe(401);
+  });
+
+  test('TC-25: Public Isolation — Zero Wishlist Book Icon & /wishlist Redirect', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    const authHydrationPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/auth/me') && res.request().method() === 'GET'
+    );
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+    const authRes = await authHydrationPromise;
+    expect(authRes.status()).toBe(200);
+
+    await expect(
+      page.getByRole('button', { name: /Open Wishlist Ledger/i })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('dialog', { name: /Wishlist Ledger/i })
+    ).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+
+    await page.goto('/wishlist', { waitUntil: 'load' });
+    await expect(page).toHaveURL(/\/$/);
+    await getCanvasBox(page);
+    await expect(
+      page.getByRole('button', { name: /Open Wishlist Ledger/i })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('dialog', { name: /Wishlist Ledger/i })
+    ).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-26: Brand OpenGraph & Typography Metadata Integrity', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await expect(page).toHaveTitle('Our Story — Mulo & Windy');
+
+    const ogTitle = await page
+      .locator('meta[property="og:title"]')
+      .getAttribute('content');
+    expect(ogTitle).toBe('Our Story — Mulo & Windy');
+
+    const ogImage = await page
+      .locator('meta[property="og:image"]')
+      .getAttribute('content');
+    expect(ogImage).toMatch(/\/brand\/og-cover\.jpg$/);
+
+    const twitterCard = await page
+      .locator('meta[name="twitter:card"]')
+      .getAttribute('content');
+    expect(twitterCard).toBe('summary_large_image');
+
+    const twitterImage = await page
+      .locator('meta[name="twitter:image"]')
+      .getAttribute('content');
+    expect(twitterImage).toMatch(/\/brand\/og-cover\.jpg$/);
+
+    const fontVars = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const styles = getComputedStyle(document.documentElement);
+      return {
+        calligraphy: styles.getPropertyValue('--font-calligraphy').trim(),
+        handwriting: styles.getPropertyValue('--font-handwriting').trim(),
+      };
+    });
+    expect(fontVars.calligraphy.length).toBeGreaterThan(0);
+    expect(fontVars.handwriting.length).toBeGreaterThan(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-27: Zero Regression Full 27/27 Experience Audit', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (
+        window as unknown as { __lostCount?: number }
+      ).__lostCount = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (
+          window as unknown as { __lostCount?: number }
+        ).__lostCount =
+          ((window as unknown as { __lostCount?: number }).__lostCount ?? 0) +
+          1;
+      });
+    });
+
+    await expect(
+      page.getByRole('button', { name: /CURATOR STUDIO/i })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /Open Wishlist Ledger/i })
+    ).toHaveCount(0);
+
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+
+    await hoverAndClickCanvasPoint(page, WING_A_ROW_CANDIDATES);
+
+    let preRenderZones: string[] = [];
+    await expect
+      .poll(
+        async () => {
+          const navMode = (await hud.getAttribute('data-nav-mode')) ?? '';
+          if (
+            preRenderZones.length === 0 &&
+            (navMode === 'transitioning' || navMode === 'room')
+          ) {
+            preRenderZones = (
+              (await hud.getAttribute('data-visible-zones')) ?? ''
+            )
+              .split(',')
+              .filter(Boolean);
+          }
+          return navMode;
+        },
+        { timeout: 15_000, intervals: [25] }
+      )
+      .toMatch(/^(transitioning|room)$/);
+    expect(preRenderZones).toContain('wing-a-sample');
+
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('room');
+
+    // Frontal center alignment & culling check inside Wing 01
+    let sawAligned = false;
+    for (let step = 0; step < 12; step++) {
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+      if ((await hud.getAttribute('data-exhibit-aligned')) === 'true') {
+        sawAligned = true;
+        break;
+      }
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(240);
+    }
+    expect(sawAligned).toBe(true);
+
+    await page.waitForTimeout(2200);
+    const culledZones = (
+      (await hud.getAttribute('data-visible-zones')) ?? ''
+    )
+      .split(',')
+      .filter(Boolean);
+    expect(culledZones).toContain('wing-a-sample');
+    expect(culledZones).not.toContain('wing-b-sample');
+
+    const contextLostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount?: number }).__lostCount ?? 0
+    );
+    expect(contextLostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    await page.goto('/curator', { waitUntil: 'load' });
+    await expect(
+      page.getByRole('heading', { name: 'CURATOR ACCESS' })
+    ).toBeVisible();
+
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const mobilePage = await mobileContext.newPage();
+      const mobileErrors = attachErrorCollectors(mobilePage);
+
+      await mobilePage.goto('/', { waitUntil: 'load' });
+      const mobileBox = await getCanvasBox(mobilePage);
+      expect(mobileBox.height).toBeGreaterThanOrEqual(800);
+
+      const mobileHud = getHud(mobilePage);
+      const initialProgress = Number(
+        await mobileHud.getAttribute('data-exterior-progress')
+      );
+
+      const cdp = await mobileContext.newCDPSession(mobilePage);
+      const centerX = Math.round(mobileBox.x + mobileBox.width * 0.5);
+      const startY = Math.round(mobileBox.y + mobileBox.height * 0.72);
+      const endY = Math.round(mobileBox.y + mobileBox.height * 0.18);
+
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: centerX, y: startY }],
+      });
+      for (let s = 1; s <= 10; s++) {
+        const y = Math.round(startY + ((endY - startY) * s) / 10);
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: centerX, y }],
+        });
+        await mobilePage.waitForTimeout(18);
+      }
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await mobilePage.waitForTimeout(450);
+
+      const afterProgress = Number(
+        await mobileHud.getAttribute('data-exterior-progress')
+      );
+      expect(afterProgress).toBeGreaterThan(initialProgress + 0.03);
+
+      const mobileOverflow = await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(mobileOverflow).toBe(true);
+      assertNoRuntimeErrors(mobileErrors);
+    } finally {
+      await mobileContext.close();
+    }
 
     assertNoRuntimeErrors(errors);
   });

@@ -97,6 +97,32 @@ export const updateExhibitSchema = z
     message: 'At least one field must be provided.',
   });
 
+export const WISHLIST_CATEGORIES = [
+  'place',
+  'activity',
+  'food',
+  'milestone',
+] as const;
+
+export const createWishlistSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  location: z.string().trim().max(120).optional().default(''),
+  category: z.enum(WISHLIST_CATEGORIES).optional().default('place'),
+  targetNote: z.string().trim().max(400).optional().default(''),
+});
+
+export const updateWishlistSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120).optional(),
+    location: z.string().trim().max(120).optional(),
+    category: z.enum(WISHLIST_CATEGORIES).optional(),
+    targetNote: z.string().trim().max(400).optional(),
+    status: z.enum(['upcoming', 'unlocked']).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'At least one field must be provided.',
+  });
+
 export async function parseJsonBody(
   request: Request
 ): Promise<{ ok: true; data: unknown } | { ok: false }> {

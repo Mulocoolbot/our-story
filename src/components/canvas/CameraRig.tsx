@@ -133,6 +133,7 @@ function applyScrollProgressDelta(deltaProgress: number): boolean {
   const state = useMuseumStore.getState();
   if (
     state.inspectedExhibitId !== null ||
+    state.isWishlistBookOpen ||
     state.navigationMode === 'transitioning'
   ) {
     return false;
@@ -220,6 +221,7 @@ export function CameraRig() {
       const state = useMuseumStore.getState();
       if (
         state.inspectedExhibitId !== null ||
+        state.isWishlistBookOpen ||
         state.navigationMode === 'transitioning'
       ) {
         event.preventDefault();
@@ -245,7 +247,8 @@ export function CameraRig() {
       const state = useMuseumStore.getState();
       if (
         state.navigationMode === 'transitioning' ||
-        state.inspectedExhibitId !== null
+        state.inspectedExhibitId !== null ||
+        state.isWishlistBookOpen
       ) {
         return;
       }
@@ -269,7 +272,8 @@ export function CameraRig() {
       const state = useMuseumStore.getState();
       if (
         state.navigationMode === 'transitioning' ||
-        state.inspectedExhibitId !== null
+        state.inspectedExhibitId !== null ||
+        state.isWishlistBookOpen
       ) {
         activeTouchRef.current = null;
         touchVelocityRef.current = 0;
@@ -345,6 +349,10 @@ export function CameraRig() {
         touchVelocityRef.current = 0;
         activeTouchRef.current = null;
       }
+      if (state.isWishlistBookOpen && !prevState.isWishlistBookOpen) {
+        touchVelocityRef.current = 0;
+        activeTouchRef.current = null;
+      }
     });
 
     domElement.addEventListener('wheel', onWheel, { passive: false });
@@ -376,6 +384,7 @@ export function CameraRig() {
       activeRoomId,
       targetRoomId,
       inspectedExhibitId,
+      isWishlistBookOpen,
       arriveInRoom,
       finishReturnToHub,
       setCameraTelemetry,
@@ -394,6 +403,7 @@ export function CameraRig() {
       !activeTouchRef.current &&
       navigationMode !== 'transitioning' &&
       inspectedExhibitId === null &&
+      !isWishlistBookOpen &&
       Math.abs(touchVelocityRef.current) > 0.002
     ) {
       const moved = applyScrollProgressDelta(

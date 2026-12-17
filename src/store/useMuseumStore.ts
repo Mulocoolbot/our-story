@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { ROOMS_CONFIG, type RoomConfig } from '@/data/rooms.config';
+import type {
+  WishlistCategory,
+  WishlistItem,
+  WishlistStatus,
+} from '@/data/wishlist.config';
 import {
   MUSEUM_LAYOUT,
   type MuseumLayout,
@@ -18,6 +23,19 @@ export interface CuratorProfile {
   displayName: string;
 }
 
+export interface CreateWishlistItemInput {
+  title: string;
+  location?: string;
+  category?: WishlistCategory;
+  targetNote?: string;
+}
+
+export interface WishlistMutationResult {
+  ok: boolean;
+  item?: WishlistItem;
+  error?: string;
+}
+
 const HUB_ARRIVAL_THRESHOLD = 0.92;
 
 export interface MuseumState {
@@ -26,6 +44,10 @@ export interface MuseumState {
   dataSource: MuseumDataSource;
   curator: CuratorProfile | null;
   isSidebarOpen: boolean;
+  isWishlistBookOpen: boolean;
+  wishlistItems: WishlistItem[];
+  wishlistLoading: boolean;
+  wishlistError: string | null;
 
   navigationMode: NavigationMode;
   activeRoomId: string | null;
@@ -52,6 +74,19 @@ export interface MuseumState {
   toggleSidebar: () => void;
   hydrateMuseumData: () => Promise<void>;
   hydrateCuratorSession: () => Promise<void>;
+  openWishlistBook: () => void;
+  closeWishlistBook: () => void;
+  fetchWishlist: () => Promise<void>;
+  createWishlistItem: (
+    input: CreateWishlistItemInput
+  ) => Promise<WishlistMutationResult>;
+  toggleWishlistStatus: (
+    id: string,
+    nextStatus: WishlistStatus
+  ) => Promise<WishlistMutationResult>;
+  deleteWishlistItem: (
+    id: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 
   setNavigationMode: (mode: NavigationMode) => void;
   setExteriorProgress: (progress: number) => void;
@@ -82,6 +117,31 @@ interface MuseumApiResponse {
 interface AuthMeApiResponse {
   authenticated?: unknown;
   curator?: unknown;
+}
+
+interface WishlistListApiResponse {
+  items?: unknown;
+  error?: unknown;
+}
+
+interface WishlistItemApiResponse {
+  item?: unknown;
+  error?: unknown;
+}
+
+async function extractApiErrorMessage(
+  response: Response,
+  fallback: string
+): Promise<string> {
+  try {
+    const data = (await response.json()) as { error?: unknown };
+    if (typeof data.error === 'string' && data.error.trim().length > 0) {
+      return data.error;
+    }
+  } catch {
+    // Ignore non-JSON error payloads.
+  }
+  return fallback;
 }
 
 function clampUnit(value: number): number {
@@ -169,6 +229,10 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
   dataSource: 'sandbox',
   curator: null,
   isSidebarOpen: false,
+  isWishlistBookOpen: false,
+  wishlistItems: [],
+  wishlistLoading: false,
+  wishlistError: null,
 
   navigationMode: 'exterior',
   activeRoomId: null,
@@ -192,6 +256,10 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
     set((state) => ({
       curator,
       isSidebarOpen: curator ? state.isSidebarOpen : false,
+      isWishlistBookOpen: curator ? state.isWishlistBookOpen : false,
+      wishlistItems: curator ? state.wishlistItems : [],
+      wishlistLoading: curator ? state.wishlistLoading : false,
+      wishlistError: curator ? state.wishlistError : null,
     })),
 
   setSidebarOpen: (open: boolean) =>
@@ -289,10 +357,231 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       if (data.authenticated === true && isValidCuratorProfile(data.curator)) {
         set({ curator: data.curator });
       } else {
-        set({ curator: null, isSidebarOpen: false });
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
       }
     } catch {
       // Keep public unauthenticated state if session check fails.
+    }
+  },
+
+  openWishlistBook: () => {
+    if (!get().curator) return;
+    set({
+      isWishlistBookOpen: true,
+      isSidebarOpen: false,
+    });
+    void get().fetchWishlist();
+  },
+
+  closeWishlistBook: () => set({ isWishlistBookOpen: false }),
+
+  fetchWishlist: async () => {
+    if (!get().curator) {
+      set({
+        isWishlistBookOpen: false,
+        wishlistItems: [],
+        wishlistLoading: false,
+        wishlistError: null,
+      });
+      return;
+    }
+
+    set({ wishlistLoading: true, wishlistError: null });
+    try {
+      const response = await fetch('/api/wishlist', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+
+      if (response.status === 401) {
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(
+          response,
+          'Unable to load private wishlist ledger.'
+        );
+        set({ wishlistLoading: false, wishlistError: message });
+        return;
+      }
+
+      const data = (await response.json()) as WishlistListApiResponse;
+      const items = Array.isArray(data.items)
+        ? (data.items as WishlistItem[])
+        : [];
+      set({
+        wishlistItems: items,
+        wishlistLoading: false,
+        wishlistError: null,
+      });
+    } catch {
+      set({
+        wishlistLoading: false,
+        wishlistError: 'Network error while loading wishlist ledger.',
+      });
+    }
+  },
+
+  createWishlistItem: async (input: CreateWishlistItemInput) => {
+    if (!get().curator) {
+      return { ok: false, error: 'Curator authentication is required.' };
+    }
+
+    try {
+      const response = await fetch('/api/wishlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(input),
+      });
+
+      if (response.status === 401) {
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
+        return { ok: false, error: 'Curator session expired.' };
+      }
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(
+          response,
+          'Failed to save wishlist entry.'
+        );
+        return { ok: false, error: message };
+      }
+
+      const data = (await response.json()) as WishlistItemApiResponse;
+      const created = data.item as WishlistItem | undefined;
+      if (!created) {
+        return { ok: false, error: 'Unexpected response from wishlist API.' };
+      }
+
+      set((state) => ({
+        wishlistItems: [...state.wishlistItems, created],
+        wishlistError: null,
+      }));
+      return { ok: true, item: created };
+    } catch {
+      return { ok: false, error: 'Network error while saving wishlist entry.' };
+    }
+  },
+
+  toggleWishlistStatus: async (id: string, nextStatus: WishlistStatus) => {
+    if (!get().curator) {
+      return { ok: false, error: 'Curator authentication is required.' };
+    }
+
+    try {
+      const response = await fetch(`/api/wishlist/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+
+      if (response.status === 401) {
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
+        return { ok: false, error: 'Curator session expired.' };
+      }
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(
+          response,
+          'Failed to update wishlist entry.'
+        );
+        return { ok: false, error: message };
+      }
+
+      const data = (await response.json()) as WishlistItemApiResponse;
+      const updated = data.item as WishlistItem | undefined;
+      if (!updated) {
+        return { ok: false, error: 'Unexpected response from wishlist API.' };
+      }
+
+      set((state) => ({
+        wishlistItems: state.wishlistItems.map((item) =>
+          item.id === id ? updated : item
+        ),
+        wishlistError: null,
+      }));
+      return { ok: true, item: updated };
+    } catch {
+      return {
+        ok: false,
+        error: 'Network error while updating wishlist entry.',
+      };
+    }
+  },
+
+  deleteWishlistItem: async (id: string) => {
+    if (!get().curator) {
+      return { ok: false, error: 'Curator authentication is required.' };
+    }
+
+    try {
+      const response = await fetch(`/api/wishlist/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+
+      if (response.status === 401) {
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
+        return { ok: false, error: 'Curator session expired.' };
+      }
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(
+          response,
+          'Failed to delete wishlist entry.'
+        );
+        return { ok: false, error: message };
+      }
+
+      set((state) => ({
+        wishlistItems: state.wishlistItems.filter((item) => item.id !== id),
+        wishlistError: null,
+      }));
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Network error while deleting wishlist entry.',
+      };
     }
   },
 

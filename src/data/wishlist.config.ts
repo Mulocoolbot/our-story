@@ -1,4 +1,5 @@
 export type WishlistStatus = 'upcoming' | 'unlocked';
+export type WishlistCategory = 'place' | 'activity' | 'food' | 'milestone';
 
 export interface WishlistItem {
   id: string;
@@ -8,8 +9,11 @@ export interface WishlistItem {
   category: string;
   status: WishlistStatus;
   targetNote: string;
-  completedDate?: string;
-  imageUrl?: string;
+  completedDate?: string | null;
+  imageUrl?: string | null;
+  createdBy?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export const WISHLIST_ITEMS: WishlistItem[] = [];

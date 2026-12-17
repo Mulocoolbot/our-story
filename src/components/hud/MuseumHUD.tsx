@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { WishlistBook3D } from '@/components/wishlist/WishlistBook3D';
 import { useMobileFullscreen } from '@/hooks/useMobileFullscreen';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
@@ -48,6 +49,10 @@ export function MuseumHUD() {
   const curator = useMuseumStore((state) => state.curator);
   const isSidebarOpen = useMuseumStore((state) => state.isSidebarOpen);
   const toggleSidebar = useMuseumStore((state) => state.toggleSidebar);
+  const isWishlistBookOpen = useMuseumStore(
+    (state) => state.isWishlistBookOpen
+  );
+  const openWishlistBook = useMuseumStore((state) => state.openWishlistBook);
   const navigationMode = useMuseumStore((state) => state.navigationMode);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
   const nearestExhibitId = useMuseumStore((state) => state.nearestExhibitId);
@@ -95,8 +100,9 @@ export function MuseumHUD() {
   };
 
   return (
-    <div
-      data-nav-mode={navigationMode}
+    <>
+      <div
+        data-nav-mode={navigationMode}
       data-active-room={activeRoomId ?? ''}
       data-nearest-exhibit={nearestExhibitId ?? ''}
       data-exhibit-aligned={String(isExhibitAligned)}
@@ -128,14 +134,34 @@ export function MuseumHUD() {
 
         <div className="pointer-events-auto flex items-center gap-2 sm:gap-4">
           {curator ? (
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              aria-expanded={isSidebarOpen}
-              className="min-h-[44px] inline-flex items-center px-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#A68A64] transition-colors duration-150 hover:text-[#F4F2EE] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64] md:text-[11px]"
-            >
-              CURATOR STUDIO
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  audioManager.playArtifactClick();
+                  openWishlistBook();
+                }}
+                aria-label="Open Wishlist Ledger"
+                aria-expanded={isWishlistBookOpen}
+                className="min-h-[44px] min-w-[44px] md:min-w-0 inline-flex items-center justify-center gap-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#A68A64] transition-colors duration-150 hover:text-[#F4F2EE] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64] md:text-[11px]"
+              >
+                <BookOpen
+                  className="h-3.5 w-3.5 text-[#A68A64]"
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                />
+                <span className="hidden md:inline">LEDGER</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-expanded={isSidebarOpen}
+                className="min-h-[44px] inline-flex items-center px-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#A68A64] transition-colors duration-150 hover:text-[#F4F2EE] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64] md:text-[11px]"
+              >
+                CURATOR STUDIO
+              </button>
+            </>
           ) : null}
 
           <button
@@ -218,6 +244,8 @@ export function MuseumHUD() {
           </div>
         )}
       </footer>
-    </div>
+      </div>
+      {curator ? <WishlistBook3D /> : null}
+    </>
   );
 }

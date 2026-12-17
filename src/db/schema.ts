@@ -3,7 +3,7 @@ import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 
 import type { ExhibitAspectRatio, ExhibitMediaType } from '../data/rooms.config';
 
-export type WishlistStatus = 'upcoming' | 'completed';
+export type WishlistStatus = 'upcoming' | 'unlocked';
 
 export const curators = pgTable('curators', {
   id: text('id').primaryKey(),
