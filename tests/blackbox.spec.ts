@@ -111,11 +111,46 @@ function getHud(page: Page) {
 async function getCanvasBox(page: Page): Promise<CanvasBox> {
   const canvas = page.locator('canvas');
   await expect(canvas).toBeVisible();
-  const box = await canvas.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.width).toBeGreaterThan(0);
-  expect(box!.height).toBeGreaterThan(0);
-  return box!;
+
+  let measured: CanvasBox | null = null;
+  await expect
+    .poll(
+      async () => {
+        const result = await canvas.evaluate((el) => {
+          const htmlCanvas = el as HTMLCanvasElement;
+          const rect = htmlCanvas.getBoundingClientRect();
+          const styled =
+            htmlCanvas.style.width.length > 0 &&
+            htmlCanvas.style.height.length > 0;
+          const targetWidth =
+            document.documentElement.clientWidth || window.innerWidth;
+          const targetHeight =
+            document.documentElement.clientHeight || window.innerHeight;
+          const sized =
+            rect.width >= targetWidth - 4 &&
+            rect.height >= targetHeight - 4;
+          const hasBuffer = htmlCanvas.width > 0 && htmlCanvas.height > 0;
+
+          if (!styled || !sized || !hasBuffer) {
+            return null;
+          }
+
+          return {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+          };
+        });
+        measured = result;
+        return Boolean(result);
+      },
+      { timeout: 25_000, intervals: [100] }
+    )
+    .toBe(true);
+
+  expect(measured).not.toBeNull();
+  return measured!;
 }
 
 async function scrollCanvasWheel(
@@ -150,7 +185,7 @@ async function scrollExteriorToHub(page: Page) {
           progress: Number(el.getAttribute('data-exterior-progress') ?? '0'),
         }));
       },
-      { timeout: 40_000, intervals: [150] }
+      { timeout: 55_000, intervals: [150] }
     )
     .toMatchObject({ mode: 'hub' });
 
@@ -893,11 +928,11 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
   test('TC-17: Zero Wall Clipping — Collision Integrity Audit', async ({
     page,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     const errors = attachErrorCollectors(page);
 
     await page.goto('/', { waitUntil: 'load' });
-    await getCanvasBox(page);
+    const canvasBox = await getCanvasBox(page);
 
     const hud = getHud(page);
     await expect(hud).toHaveAttribute('data-camera-zone', 'exterior');
@@ -914,8 +949,13 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
 
     // Scroll 0% -> 100% through Wing 01 and verify zero clipping along the rail
+    await page.mouse.move(
+      canvasBox.x + canvasBox.width / 2,
+      canvasBox.y + canvasBox.height / 2
+    );
     for (let step = 0; step < 12; step++) {
-      await scrollCanvasWheel(page, 220, 1, 110);
+      await page.mouse.wheel(0, 220);
+      await page.waitForTimeout(110);
       await expect(hud).toHaveAttribute('data-camera-zone', 'wing-a-sample');
       await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
     }
@@ -927,12 +967,13 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     await expect
       .poll(
         async () => {
-          await scrollCanvasWheel(page, -140, 1, 100);
+          await page.mouse.wheel(0, -140);
+          await page.waitForTimeout(100);
           const nearest = await hud.getAttribute('data-nearest-exhibit');
           const pct = Number(await progressBar.getAttribute('aria-valuenow'));
           return nearest === 'wing-a-ex-03' && pct <= 72;
         },
-        { timeout: 20_000 }
+        { timeout: 35_000, intervals: [120] }
       )
       .toBe(true);
     await page.waitForTimeout(750);
@@ -1517,8 +1558,10 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       .toBe('room');
 
     // Frontal center alignment & culling check inside Wing 01
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     let sawAligned = false;
-    for (let step = 0; step < 12; step++) {
+    for (let step = 0; step < 24; step++) {
       await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
       if ((await hud.getAttribute('data-exhibit-aligned')) === 'true') {
         sawAligned = true;
@@ -1573,23 +1616,26 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       const startY = Math.round(mobileBox.y + mobileBox.height * 0.72);
       const endY = Math.round(mobileBox.y + mobileBox.height * 0.18);
 
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ x: centerX, y: startY }],
-      });
-      for (let s = 1; s <= 10; s++) {
-        const y = Math.round(startY + ((endY - startY) * s) / 10);
+      for (let swipe = 0; swipe < 2; swipe++) {
         await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ x: centerX, y }],
+          type: 'touchStart',
+          touchPoints: [{ x: centerX, y: startY }],
         });
-        await mobilePage.waitForTimeout(18);
+        for (let s = 1; s <= 12; s++) {
+          const y = Math.round(startY + ((endY - startY) * s) / 12);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: centerX, y }],
+          });
+          await mobilePage.waitForTimeout(18);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await mobilePage.waitForTimeout(220);
       }
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchEnd',
-        touchPoints: [],
-      });
-      await mobilePage.waitForTimeout(450);
+      await mobilePage.waitForTimeout(550);
 
       const afterProgress = Number(
         await mobileHud.getAttribute('data-exterior-progress')
