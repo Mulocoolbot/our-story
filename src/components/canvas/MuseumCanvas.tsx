@@ -55,6 +55,9 @@ export function MuseumCanvas() {
   const cleanupRef = useRef<(() => void) | null>(null);
   const layout = useMuseumStore((state) => state.layout);
   const rooms = useMuseumStore((state) => state.rooms);
+  const isWishlistBookOpen = useMuseumStore(
+    (state) => state.isWishlistBookOpen
+  );
 
   const boundsByZoneId = useMemo(() => {
     const map = new Map<string, AABB>();
@@ -154,6 +157,7 @@ export function MuseumCanvas() {
     <div className="museum-viewport-root fixed inset-0 z-0 w-screen touch-none overscroll-none bg-[#0E0D0C]">
       <Canvas
         className="touch-none overscroll-none"
+        frameloop={isWishlistBookOpen ? 'never' : 'always'}
         shadows="percentage"
         dpr={[1, 1.5]}
         camera={{

@@ -1,11 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { BookOpen, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
-import { WishlistBook3D } from '@/components/wishlist/WishlistBook3D';
 import { useMobileFullscreen } from '@/hooks/useMobileFullscreen';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
+
+const WishlistBookOverlay = dynamic(
+  () =>
+    import('@/components/wishlist/WishlistBookOverlay').then(
+      (mod) => mod.WishlistBookOverlay
+    ),
+  { ssr: false }
+);
 
 const HUB_HINT_DURATION_MS = 4500;
 
@@ -150,7 +158,6 @@ export function MuseumHUD() {
                   strokeWidth={1.6}
                   aria-hidden="true"
                 />
-                <span className="hidden md:inline">LEDGER</span>
               </button>
 
               <button
@@ -245,7 +252,7 @@ export function MuseumHUD() {
         )}
       </footer>
       </div>
-      {curator ? <WishlistBook3D /> : null}
+      {curator && isWishlistBookOpen ? <WishlistBookOverlay /> : null}
     </>
   );
 }
