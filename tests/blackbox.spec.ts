@@ -1192,4 +1192,177 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-21: PWA Standalone Manifest & Mobile 100dvh Viewport', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const pageErrors = attachErrorCollectors(page);
+
+    const manifestRes = await page.request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifestJson = (await manifestRes.json()) as {
+      display?: string;
+      short_name?: string;
+      start_url?: string;
+      icons?: Array<{ src?: string }>;
+    };
+    expect(manifestJson.display).toBe('standalone');
+    expect(manifestJson.short_name).toBe('Our Story');
+    expect(manifestJson.start_url).toBe('/');
+    expect(
+      manifestJson.icons?.some((icon) => icon.src === '/icon.svg')
+    ).toBe(true);
+
+    const iconRes = await page.request.get('/icon.svg');
+    expect(iconRes.status()).toBe(200);
+    assertNoRuntimeErrors(pageErrors);
+
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const mobilePage = await mobileContext.newPage();
+      const mobileErrors = attachErrorCollectors(mobilePage);
+
+      await mobilePage.goto('/', { waitUntil: 'load' });
+      const box = await getCanvasBox(mobilePage);
+      expect(box.height).toBeGreaterThanOrEqual(800);
+
+      const overflowCheck = await mobilePage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflowCheck.scrollWidth).toBeLessThanOrEqual(
+        overflowCheck.innerWidth
+      );
+
+      assertNoRuntimeErrors(mobileErrors);
+    } finally {
+      await mobileContext.close();
+    }
+  });
+
+  test('TC-22: Frontal Center View & Dwell Plateau Sequential Check', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+    await enterWingFromHub(page, 'wing-a-sample');
+
+    const hud = getHud(page);
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+    await expect(progressBar).toBeVisible();
+
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    const seenExhibits: string[] = [];
+    const alignedExhibits = new Set<string>();
+
+    for (let step = 0; step < 34; step++) {
+      const nearest = (await hud.getAttribute('data-nearest-exhibit')) ?? '';
+      const aligned = (await hud.getAttribute('data-exhibit-aligned')) ?? '';
+      const clipped = (await hud.getAttribute('data-camera-clipped')) ?? '';
+      expect(clipped).toBe('false');
+
+      if (nearest && seenExhibits[seenExhibits.length - 1] !== nearest) {
+        seenExhibits.push(nearest);
+      }
+      if (nearest && aligned === 'true') {
+        alignedExhibits.add(nearest);
+      }
+
+      const pct = Number(await progressBar.getAttribute('aria-valuenow'));
+      if (pct >= 96 && alignedExhibits.size >= 3) {
+        break;
+      }
+
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(260);
+    }
+
+    expect(seenExhibits).toEqual([
+      'wing-a-ex-01',
+      'wing-a-ex-02',
+      'wing-a-ex-03',
+    ]);
+    expect(alignedExhibits.has('wing-a-ex-01')).toBe(true);
+    expect(alignedExhibits.has('wing-a-ex-02')).toBe(true);
+    expect(alignedExhibits.has('wing-a-ex-03')).toBe(true);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-23: Zero Empty Room Flash — Instant 0ms Pre-Render on Transition', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await scrollExteriorToHub(page);
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+
+    const beforeZones = (
+      (await hud.getAttribute('data-visible-zones')) ?? ''
+    )
+      .split(',')
+      .filter(Boolean);
+    expect(beforeZones).not.toContain('wing-a-sample');
+
+    await hoverAndClickCanvasPoint(page, WING_A_ROW_CANDIDATES);
+
+    let capturedTransitionSnapshot: {
+      navMode: string;
+      zones: string[];
+    } | null = null;
+
+    await expect
+      .poll(
+        async () => {
+          const navMode = (await hud.getAttribute('data-nav-mode')) ?? '';
+          const zonesRaw =
+            (await hud.getAttribute('data-visible-zones')) ?? '';
+          const zones = zonesRaw.split(',').filter(Boolean);
+          if (
+            !capturedTransitionSnapshot &&
+            (navMode === 'transitioning' || navMode === 'room')
+          ) {
+            capturedTransitionSnapshot = { navMode, zones };
+          }
+          return navMode;
+        },
+        { timeout: 15_000, intervals: [25] }
+      )
+      .toMatch(/^(transitioning|room)$/);
+
+    expect(capturedTransitionSnapshot).not.toBeNull();
+    expect(capturedTransitionSnapshot!.zones).toContain('wing-a-sample');
+    expect(capturedTransitionSnapshot!.zones).toContain(
+      'corridor-wing-a-sample'
+    );
+    expect(capturedTransitionSnapshot!.zones).toContain('hub');
+
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
 });

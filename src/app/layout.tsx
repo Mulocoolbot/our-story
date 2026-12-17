@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import {
   Instrument_Serif,
   Inter,
@@ -34,10 +34,27 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#0E0D0C',
+};
+
 export const metadata: Metadata = {
   title: 'Our Story — Virtual Exhibition',
   description:
     'Museum virtual 3D bergaya editorial minimalis untuk mengarsipkan kenangan dan perjalanan.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Our Story',
+  },
+  icons: {
+    icon: [{ url: '/icon.svg', type: 'image/svg+xml' }],
+    apple: '/icon.svg',
+  },
 };
 
 export default function RootLayout({

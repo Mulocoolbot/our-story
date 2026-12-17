@@ -36,6 +36,7 @@ export interface MuseumState {
   inspectedExhibitId: string | null;
   nearestExhibitId: string | null;
   nearestExhibitIndex: number | null;
+  isExhibitAligned: boolean;
   cameraZoneId: string;
   cameraWasClamped: boolean;
   visibleZones: string[];
@@ -61,6 +62,7 @@ export interface MuseumState {
   finishReturnToHub: () => void;
   setHasInteractedAudio: (interacted: boolean) => void;
   setNearestExhibit: (exhibitId: string | null, index: number | null) => void;
+  setExhibitAligned: (aligned: boolean) => void;
   setCameraTelemetry: (zoneId: string, wasClamped: boolean) => void;
   setVisibleZones: (zones: string[]) => void;
   setInspectedExhibitId: (exhibitId: string | null) => void;
@@ -177,6 +179,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
   inspectedExhibitId: null,
   nearestExhibitId: null,
   nearestExhibitIndex: null,
+  isExhibitAligned: false,
   cameraZoneId: 'exterior',
   cameraWasClamped: false,
   visibleZones: ['exterior', 'hub'],
@@ -256,6 +259,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
           patch.scrollProgress = 1;
           patch.nearestExhibitId = null;
           patch.nearestExhibitIndex = null;
+          patch.isExhibitAligned = false;
         } else if (state.navigationMode === 'room' && state.activeRoomId) {
           const nearest = getNearestExhibitInRoom(
             state.activeRoomId,
@@ -309,6 +313,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       inspectedExhibitId: null,
       nearestExhibitId: null,
       nearestExhibitIndex: null,
+      isExhibitAligned: false,
       roomScrollProgress: 0,
     });
   },
@@ -326,6 +331,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       inspectedExhibitId: null,
       nearestExhibitId: nearest.exhibitId,
       nearestExhibitIndex: nearest.exhibitIndex,
+      isExhibitAligned: false,
     });
   },
 
@@ -336,6 +342,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       inspectedExhibitId: null,
       nearestExhibitId: null,
       nearestExhibitIndex: null,
+      isExhibitAligned: false,
     }),
 
   finishReturnToHub: () =>
@@ -349,6 +356,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       inspectedExhibitId: null,
       nearestExhibitId: null,
       nearestExhibitIndex: null,
+      isExhibitAligned: false,
     }),
 
   setHasInteractedAudio: (interacted: boolean) =>
@@ -360,6 +368,13 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       state.nearestExhibitIndex === index
         ? state
         : { nearestExhibitId: exhibitId, nearestExhibitIndex: index }
+    ),
+
+  setExhibitAligned: (aligned: boolean) =>
+    set((state) =>
+      state.isExhibitAligned === aligned
+        ? state
+        : { isExhibitAligned: aligned }
     ),
 
   setCameraTelemetry: (zoneId: string, wasClamped: boolean) =>

@@ -58,7 +58,7 @@ export default function HomePage() {
   }, [setAudioReady, setHasInteractedAudio, setInspectedExhibitId]);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0E0D0C] text-[#F4F2EE]">
+    <main className="museum-viewport-root relative w-screen overflow-hidden bg-[#0E0D0C] text-[#F4F2EE]">
       <MuseumCanvas />
       <MuseumHUD />
       <InspectDrawer />

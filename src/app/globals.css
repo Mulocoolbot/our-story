@@ -25,7 +25,49 @@ body {
   background-color: var(--color-gallery-stone);
   color: var(--color-charcoal-ink);
   font-family: var(--font-sans);
+  min-height: 100vh;
+  min-height: 100dvh;
+  overscroll-behavior: none;
   scroll-behavior: auto;
+}
+
+.museum-viewport-root {
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+/* Keep standard scrollbar rules isolated so Chromium 121+ does not suppress ::-webkit-scrollbar */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(166, 138, 100, 0.48) rgba(20, 19, 18, 0.65);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(20, 19, 18, 0.7);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(166, 138, 100, 0.45);
+  border-radius: 9999px;
+  border: 1px solid rgba(14, 13, 12, 0.5);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(166, 138, 100, 0.85);
+}
+
+::-webkit-scrollbar-corner {
+  background: #141312;
 }
 
 ::selection {

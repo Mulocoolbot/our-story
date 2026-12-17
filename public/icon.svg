@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Our Story monogram">
+  <title>Our Story</title>
+  <rect width="512" height="512" fill="#11100F" />
+  <rect x="44" y="44" width="424" height="424" fill="none" stroke="#A68A64" stroke-width="3" />
+  <text
+    x="256"
+    y="256"
+    dy="0.34em"
+    text-anchor="middle"
+    fill="#F4F2EE"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="204"
+    font-weight="400"
+    letter-spacing="-6"
+  >OS</text>
+</svg>

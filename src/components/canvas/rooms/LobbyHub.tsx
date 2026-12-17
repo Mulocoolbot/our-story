@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
 import { Text, useTexture } from '@react-three/drei';
+import * as THREE from 'three';
 import { DEFAULT_FLOOR, type RoomConfig } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
 import {
@@ -13,7 +14,10 @@ import {
 import {
   type ComputedHubLayout,
   type ComputedRoom,
+  HUB_PORTAL_HEIGHT,
+  getHubPortalPlacements,
 } from '@/lib/roomLayout';
+import { CAMERA_RADIUS } from '@/lib/spatialCollision';
 import { MuseumDirectoryMap } from '@/components/canvas/rooms/MuseumDirectoryMap';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { DustMotes } from '@/components/canvas/shaders/DustMotes';
@@ -32,7 +36,6 @@ const DRAG_CLICK_THRESHOLD_PX = 5;
 const SKYLIGHT_WIDTH = 5.4;
 const SKYLIGHT_DEPTH = 4.8;
 const SKYLIGHT_CENTER_Z = -0.5;
-const PORTAL_HEIGHT = 3.5;
 
 interface HubWingPortalProps {
   wing: ComputedRoom;
@@ -40,6 +43,8 @@ interface HubWingPortalProps {
   z: number;
   width: number;
   height: number;
+  isOpen: boolean;
+  isZoneActive: boolean;
   materials: MuseumMaterialSet;
   onEnterWing: (roomId: string) => void;
 }
@@ -50,28 +55,36 @@ function HubWingPortal({
   z,
   width,
   height,
+  isOpen,
+  isZoneActive,
   materials,
   onEnterWing,
 }: HubWingPortalProps) {
   const [hovered, setHovered] = useState(false);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const activeHovered = isZoneActive && hovered;
 
   useEffect(() => {
-    document.body.style.cursor = hovered ? 'pointer' : 'auto';
+    document.body.style.cursor = activeHovered ? 'pointer' : 'auto';
     return () => {
       document.body.style.cursor = 'auto';
     };
-  }, [hovered]);
+  }, [activeHovered]);
 
-  const activeBrass = hovered
+  const activeBrass = activeHovered
     ? materials.mutedBrassHover
     : materials.mutedBrass;
+  const interactiveRaycast = isZoneActive
+    ? THREE.Mesh.prototype.raycast
+    : NOOP_RAYCAST;
 
   const handlePointerDown = (event: ThreeEvent<PointerEvent>) => {
+    if (!isZoneActive) return;
     pointerDownRef.current = { x: event.clientX, y: event.clientY };
   };
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!isZoneActive) return;
     event.stopPropagation();
     const down = pointerDownRef.current;
     pointerDownRef.current = null;
@@ -96,6 +109,7 @@ function HubWingPortal({
       onPointerDown={handlePointerDown}
       onClick={handleClick}
       onPointerOver={(e) => {
+        if (!isZoneActive) return;
         e.stopPropagation();
         setHovered(true);
       }}
@@ -104,69 +118,104 @@ function HubWingPortal({
         setHovered(false);
       }}
     >
-      {/* Recessed Dark Threshold Backing */}
-      <mesh position={[0, height / 2, 0.02]} material={materials.recessWallPlaster}>
-        <boxGeometry args={[width, height, 0.06]} />
-      </mesh>
+      {/* Recessed Dark Threshold Backing (Hidden once portal is open to reveal Connector Corridor) */}
+      {!isOpen && (
+        <mesh
+          position={[0, height / 2, 0.21]}
+          raycast={interactiveRaycast}
+          material={materials.recessWallPlaster}
+        >
+          <boxGeometry args={[width, height, 0.05]} />
+        </mesh>
+      )}
 
-      {/* Brushed Muted Brass Portal Arch Frame */}
+      {/* Full-Depth Brushed Muted Brass Portal Arch Frame & Floor Threshold Saddle */}
       <mesh
-        position={[-width / 2, height / 2, 0.05]}
+        position={[-width / 2, height / 2, 0]}
+        raycast={interactiveRaycast}
         material={activeBrass}
       >
-        <boxGeometry args={[0.09, height, 0.12]} />
+        <boxGeometry args={[0.09, height, 0.44]} />
       </mesh>
       <mesh
-        position={[width / 2, height / 2, 0.05]}
+        position={[width / 2, height / 2, 0]}
+        raycast={interactiveRaycast}
         material={activeBrass}
       >
-        <boxGeometry args={[0.09, height, 0.12]} />
+        <boxGeometry args={[0.09, height, 0.44]} />
       </mesh>
-      <mesh position={[0, height, 0.05]} material={activeBrass}>
-        <boxGeometry args={[width + 0.09, 0.09, 0.12]} />
+      <mesh
+        position={[0, height, 0]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[width + 0.09, 0.09, 0.44]} />
+      </mesh>
+      <mesh
+        position={[0, 0.006, 0]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[width - 0.06, 0.012, 0.44]} />
       </mesh>
 
-      {/* Warm Threshold Cove Strips */}
+      {/* Warm Threshold Cove Strips (Hub & Corridor Faces) */}
       <mesh
-        position={[0, height - 0.07, 0.04]}
+        position={[0, height - 0.07, 0.22]}
+        raycast={NOOP_RAYCAST}
         material={materials.coveEmissive}
       >
         <boxGeometry args={[width - 0.16, 0.024, 0.02]} />
       </mesh>
-      <mesh position={[0, 0.025, 0.05]} material={materials.coveEmissive}>
-        <boxGeometry args={[width - 0.14, 0.018, 0.05]} />
+      <mesh
+        position={[0, height - 0.07, -0.22]}
+        raycast={NOOP_RAYCAST}
+        material={materials.coveEmissive}
+      >
+        <boxGeometry args={[width - 0.16, 0.024, 0.02]} />
+      </mesh>
+      <mesh
+        position={[0, 0.025, 0.23]}
+        raycast={NOOP_RAYCAST}
+        material={materials.coveEmissive}
+      >
+        <boxGeometry args={[width - 0.14, 0.018, 0.04]} />
       </mesh>
 
       {/* Interior Portal Callout */}
-      <Text
-        raycast={NOOP_RAYCAST}
-        font="/fonts/jetbrains-mono-latin-400.woff"
-        position={[0, 1.92, 0.075]}
-        fontSize={0.075}
-        color={hovered ? '#FFFFFF' : '#F4F2EE'}
-        anchorX="center"
-        anchorY="middle"
-        letterSpacing={0.14}
-        maxWidth={width - 0.35}
-        textAlign="center"
-      >
-        {wing.config.title}
-      </Text>
-      <Text
-        raycast={NOOP_RAYCAST}
-        font="/fonts/jetbrains-mono-latin-400.woff"
-        position={[0, 1.56, 0.075]}
-        fontSize={0.056}
-        color={hovered ? '#F4F2EE' : '#A68A64'}
-        anchorX="center"
-        anchorY="middle"
-        letterSpacing={0.18}
-      >
-        ENTER WING
-      </Text>
+      {!isOpen && (
+        <>
+          <Text
+            raycast={NOOP_RAYCAST}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, 1.92, 0.25]}
+            fontSize={0.075}
+            color={hovered ? '#FFFFFF' : '#F4F2EE'}
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.14}
+            maxWidth={width - 0.35}
+            textAlign="center"
+          >
+            {wing.config.title}
+          </Text>
+          <Text
+            raycast={NOOP_RAYCAST}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, 1.56, 0.25]}
+            fontSize={0.056}
+            color={hovered ? '#F4F2EE' : '#A68A64'}
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.18}
+          >
+            ENTER WING
+          </Text>
+        </>
+      )}
 
       {/* Overhead Brass-Trimmed Wing Header Plaque */}
-      <group position={[0, height + 0.48, 0.04]}>
+      <group position={[0, height + 0.48, 0.22]}>
         <mesh material={materials.plaqueBacking}>
           <boxGeometry args={[width * 0.9, 0.44, 0.04]} />
         </mesh>
@@ -206,33 +255,12 @@ function HubWingPortal({
   );
 }
 
-function getHubPortalPlacements(count: number): {
-  xs: number[];
-  portalWidth: number;
-} {
-  if (count <= 0) {
-    return { xs: [], portalWidth: 2.6 };
-  }
-  if (count === 1) {
-    return { xs: [0], portalWidth: 2.8 };
-  }
-  if (count === 2) {
-    return { xs: [-4.4, 4.4], portalWidth: 2.6 };
-  }
-  const minX = -5.2;
-  const maxX = 4.4;
-  const portalWidth = Math.min(2.6, 9.6 / count - 0.55);
-  const xs = Array.from(
-    { length: count },
-    (_, idx) => minX + (idx / (count - 1)) * (maxX - minX)
-  );
-  return { xs, portalWidth };
-}
-
 export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
   const isZoneActive = useZoneActive();
   const storeLayout = useMuseumStore((state) => state.layout);
   const storeRooms = useMuseumStore((state) => state.rooms);
+  const activeRoomId = useMuseumStore((state) => state.activeRoomId);
+  const targetRoomId = useMuseumStore((state) => state.targetRoomId);
   const resolvedHub = hub ?? storeLayout.hub;
   const resolvedWings = wings ?? storeLayout.wings;
   const resolvedRooms = rooms ?? storeRooms;
@@ -310,6 +338,57 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
     () => getHubPortalPlacements(floor1Wings.length),
     [floor1Wings.length]
   );
+  const effectivePortalWidth = Math.max(
+    portalWidth,
+    (CAMERA_RADIUS + 0.25) * 2
+  );
+
+  const backWallSegments = useMemo(() => {
+    const hubHalfW = width / 2;
+    if (floor1Wings.length === 0) {
+      return {
+        piers: [{ minX: -hubHalfW, maxX: hubHalfW }],
+        lintels: [] as Array<{ wingId: string; minX: number; maxX: number }>,
+      };
+    }
+
+    const halfOpenW = effectivePortalWidth / 2;
+    const openings = floor1Wings
+      .map((wing, idx) => {
+        const px = portalXs[idx] ?? 0;
+        return {
+          wingId: wing.id,
+          minX: Math.max(-hubHalfW, px - halfOpenW),
+          maxX: Math.min(hubHalfW, px + halfOpenW),
+        };
+      })
+      .sort((a, b) => a.minX - b.minX);
+
+    const piers: Array<{ minX: number; maxX: number }> = [];
+    const lintels: Array<{ wingId: string; minX: number; maxX: number }> = [];
+    let cursorX = -hubHalfW;
+
+    for (const opening of openings) {
+      if (opening.minX > cursorX + 0.05) {
+        piers.push({ minX: cursorX, maxX: opening.minX });
+      }
+      const lintelMinX = Math.max(cursorX, opening.minX);
+      if (opening.maxX > lintelMinX + 0.05) {
+        lintels.push({
+          wingId: opening.wingId,
+          minX: lintelMinX,
+          maxX: opening.maxX,
+        });
+      }
+      cursorX = Math.max(cursorX, opening.maxX);
+    }
+
+    if (cursorX < hubHalfW - 0.05) {
+      piers.push({ minX: cursorX, maxX: hubHalfW });
+    }
+
+    return { piers, lintels };
+  }, [effectivePortalWidth, floor1Wings, portalXs, width]);
 
   const localMapPos: [number, number, number] = [
     resolvedHub.mapPosition[0] - resolvedHub.origin[0],
@@ -548,31 +627,62 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         </group>
       ))}
 
-      {/* Back Wall & Directly Clickable Gallery Wing Portals */}
+      {/* Segmented Back Wall & Directly Clickable Gallery Wing Portals */}
       <group name="hub-back-wall">
-        <mesh
-          position={[0, height / 2, backWallZ]}
-          receiveShadow
-          castShadow
-          material={materials.foyerWallPlaster}
-        >
-          <boxGeometry args={[width, height, 0.36]} />
-        </mesh>
-        <mesh
-          position={[0, 0.1, backWallZ + 0.2]}
-          material={materials.architecturalTrim}
-        >
-          <boxGeometry args={[width, 0.2, 0.08]} />
-        </mesh>
+        {backWallSegments.piers.map((pier, idx) => {
+          const pierW = pier.maxX - pier.minX;
+          const pierCenterX = (pier.minX + pier.maxX) / 2;
+          return (
+            <group key={`hub-back-pier-${idx}`}>
+              <mesh
+                position={[pierCenterX, height / 2, backWallZ]}
+                receiveShadow
+                castShadow
+                material={materials.foyerWallPlaster}
+              >
+                <boxGeometry args={[pierW, height, 0.36]} />
+              </mesh>
+              <mesh
+                position={[pierCenterX, 0.1, backWallZ + 0.2]}
+                material={materials.architecturalTrim}
+              >
+                <boxGeometry args={[pierW, 0.2, 0.08]} />
+              </mesh>
+            </group>
+          );
+        })}
+
+        {backWallSegments.lintels.map((lintel) => {
+          const lintelW = lintel.maxX - lintel.minX;
+          const lintelH = height - HUB_PORTAL_HEIGHT;
+          const lintelCenterX = (lintel.minX + lintel.maxX) / 2;
+          return (
+            <mesh
+              key={`hub-back-lintel-${lintel.wingId}`}
+              position={[
+                lintelCenterX,
+                HUB_PORTAL_HEIGHT + lintelH / 2,
+                backWallZ,
+              ]}
+              receiveShadow
+              castShadow
+              material={materials.foyerWallPlaster}
+            >
+              <boxGeometry args={[lintelW, lintelH, 0.36]} />
+            </mesh>
+          );
+        })}
 
         {floor1Wings.map((wing, idx) => (
           <HubWingPortal
             key={wing.id}
             wing={wing}
             x={portalXs[idx] ?? 0}
-            z={backWallZ + 0.22}
-            width={portalWidth}
-            height={PORTAL_HEIGHT}
+            z={backWallZ}
+            width={effectivePortalWidth}
+            height={HUB_PORTAL_HEIGHT}
+            isOpen={targetRoomId === wing.id || activeRoomId === wing.id}
+            isZoneActive={isZoneActive}
             materials={materials}
             onEnterWing={handleEnterWing}
           />

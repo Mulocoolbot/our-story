@@ -73,7 +73,7 @@ const EXTERIOR_PILLAR_Z_OFFSET = 0.68;
 const EXTERIOR_PILLAR_HALF_SIZE = 0.4;
 const EXTERIOR_PILLAR_HEIGHT = 6.66;
 
-const HUB_PORTAL_HEIGHT = 3.5;
+export const HUB_PORTAL_HEIGHT = 3.5;
 const WALL_THICKNESS = 0.36;
 const DIRECTORY_MAP_HALF_WIDTH = 1.38;
 const DIRECTORY_MAP_HALF_DEPTH = 0.36;
@@ -135,6 +135,25 @@ export interface ComputedExhibit {
   scrollProgress: number;
 }
 
+export interface ComputedConnectorCorridor {
+  zoneId: string;
+  roomId: string;
+  floor: number;
+  floorY: number;
+  minX: number;
+  maxX: number;
+  zSouth: number;
+  zNorth: number;
+  height: number;
+  hubDoorCenterX: number;
+  hubDoorWidth: number;
+  hubDoorHeight: number;
+  wingDoorCenterX: number;
+  wingDoorWidth: number;
+  wingDoorHeight: number;
+  hasHubPortalFrame: boolean;
+}
+
 export interface ComputedRoom {
   id: string;
   index: number;
@@ -159,6 +178,7 @@ export interface ComputedRoom {
   entryCameraLookAt: Vec3;
   scrollStart: number;
   scrollEnd: number;
+  connectorCorridor: ComputedConnectorCorridor;
   exhibits: ComputedExhibit[];
 }
 
@@ -754,6 +774,20 @@ export function computeMuseumLayout(
     }
   }
 
+  const floor1Configs = rooms.filter(
+    (room) => (room.floor ?? DEFAULT_FLOOR) === DEFAULT_FLOOR
+  );
+  const { xs: floor1PortalXs, portalWidth: floor1PortalWidth } =
+    getHubPortalPlacements(floor1Configs.length);
+  const floor1EffectivePortalHalfW = Math.max(
+    floor1PortalWidth / 2,
+    CAMERA_RADIUS + 0.25
+  );
+  const floor1PortalXById = new Map<string, number>();
+  floor1Configs.forEach((room, idx) => {
+    floor1PortalXById.set(room.id, floor1PortalXs[idx] ?? 0);
+  });
+
   const computedWings: ComputedRoom[] = [];
   const allExhibits: ComputedExhibit[] = [];
   let minZEnd = HUB_Z_END;
@@ -852,6 +886,31 @@ export function computeMuseumLayout(
       zStart - Math.min(length * 0.6, 10.0),
     ];
 
+    const corridorHalfW = CORRIDOR_WIDTH / 2;
+    const isFloor1 = floor === DEFAULT_FLOOR;
+    const hubDoorCenterX = isFloor1
+      ? (floor1PortalXById.get(config.id) ?? 0)
+      : 6.33;
+    const hubDoorHalfW = isFloor1 ? floor1EffectivePortalHalfW : 0.93;
+    const connectorCorridor: ComputedConnectorCorridor = {
+      zoneId: `corridor-${config.id}`,
+      roomId: config.id,
+      floor,
+      floorY,
+      minX: Math.min(hubDoorCenterX - hubDoorHalfW, centerX - corridorHalfW),
+      maxX: Math.max(hubDoorCenterX + hubDoorHalfW, centerX + corridorHalfW),
+      zSouth: hub.zEnd,
+      zNorth: zStart,
+      height: CORRIDOR_HEIGHT,
+      hubDoorCenterX,
+      hubDoorWidth: hubDoorHalfW * 2,
+      hubDoorHeight: HUB_PORTAL_HEIGHT,
+      wingDoorCenterX: centerX,
+      wingDoorWidth: CORRIDOR_WIDTH,
+      wingDoorHeight: CORRIDOR_HEIGHT,
+      hasHubPortalFrame: isFloor1,
+    };
+
     const computedWing: ComputedRoom = {
       id: config.id,
       index: config.index,
@@ -876,6 +935,7 @@ export function computeMuseumLayout(
       entryCameraLookAt,
       scrollStart: 0,
       scrollEnd: 1,
+      connectorCorridor,
       exhibits: roomExhibits,
     };
 

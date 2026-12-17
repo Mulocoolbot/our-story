@@ -10,7 +10,8 @@ import {
   type MuseumMaterialSet,
   createMuseumMaterialSet,
 } from '@/lib/museumMaterials';
-import { type Vec3 } from '@/lib/roomLayout';
+import { Vec3 } from '@/lib/roomLayout';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 export interface MuseumDirectoryMapProps {
@@ -36,6 +37,7 @@ export function MuseumDirectoryMap({
   rooms: propRooms,
   materials: externalMaterials,
 }: MuseumDirectoryMapProps) {
+  const isZoneActive = useZoneActive();
   const storeRooms = useMuseumStore((state) => state.rooms);
   const storeLayout = useMuseumStore((state) => state.layout);
   const rooms = propRooms ?? storeRooms;
@@ -101,12 +103,14 @@ export function MuseumDirectoryMap({
     };
   }, [boardMaterials]);
 
+  const activeHoveredRoomId = isZoneActive ? hoveredRoomId : null;
+
   useEffect(() => {
-    document.body.style.cursor = hoveredRoomId ? 'pointer' : 'auto';
+    document.body.style.cursor = activeHoveredRoomId ? 'pointer' : 'auto';
     return () => {
       document.body.style.cursor = 'auto';
     };
-  }, [hoveredRoomId]);
+  }, [activeHoveredRoomId]);
 
   const resolvedPosition: Vec3 = position ?? [
     storeLayout.hub.mapPosition[0],
@@ -128,6 +132,7 @@ export function MuseumDirectoryMap({
     event: ThreeEvent<MouseEvent>,
     roomId: string
   ) => {
+    if (!isZoneActive) return;
     event.stopPropagation();
 
     const down = pointerDownRef.current;
@@ -341,10 +346,12 @@ export function MuseumDirectoryMap({
             <mesh
               name={`directory-row-${room.id}`}
               position={[0, 0, 0.028]}
+              raycast={isZoneActive ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
               material={boardMaterials.hitPlane}
               onPointerDown={handleRowPointerDown}
               onClick={(e) => handleRowClick(e, room.id)}
               onPointerOver={(e) => {
+                if (!isZoneActive) return;
                 e.stopPropagation();
                 setHoveredRoomId(room.id);
               }}

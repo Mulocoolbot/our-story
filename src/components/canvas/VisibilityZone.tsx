@@ -19,10 +19,11 @@ import {
   type ZoneHysteresisState,
   createZoneHysteresisState,
   evaluateZoneVisibility,
+  isZoneForcedVisible,
   stepZoneHysteresis,
   updateCameraFrustum,
 } from '@/lib/visibilityCulling';
-import { useMuseumStore } from '@/store/useMuseumStore';
+import { type NavigationMode, useMuseumStore } from '@/store/useMuseumStore';
 
 export interface ZoneVisibilityContextValue {
   isActive: boolean;
@@ -74,22 +75,146 @@ export function VisibilityManager({ children }: VisibilityManagerProps) {
   const lastVisibleZonesRef = useRef<string[]>([]);
   const registryDirtyRef = useRef(false);
 
-  const registerZone = useCallback((config: RegisteredZoneConfig) => {
-    const existing = zonesRef.current.get(config.zoneId);
-    zonesRef.current.set(config.zoneId, {
-      ...config,
-      hysteresis:
-        existing?.hysteresis ??
-        createZoneHysteresisState(config.initialVisible),
-    });
-    registryDirtyRef.current = true;
+  const syncVisibleZonesStore = useCallback(() => {
+    const nextVisible: string[] = [];
+    for (const entry of zonesRef.current.values()) {
+      if (entry.hysteresis.visible) {
+        nextVisible.push(entry.zoneId);
+      }
+    }
+
+    const prev = lastVisibleZonesRef.current;
+    const isSameList =
+      prev.length === nextVisible.length &&
+      prev.every((zoneId, idx) => zoneId === nextVisible[idx]);
+
+    if (!isSameList) {
+      lastVisibleZonesRef.current = nextVisible;
+      useMuseumStore.getState().setVisibleZones(nextVisible);
+    }
   }, []);
+
+  const prewarmForcedZones = useCallback(
+    (
+      navigationMode: NavigationMode,
+      activeRoomId: string | null,
+      targetRoomId: string | null
+    ) => {
+      if (zonesRef.current.size === 0) return;
+
+      const nowMs = performance.now();
+      let anyChanged = false;
+
+      for (const entry of zonesRef.current.values()) {
+        if (
+          !isZoneForcedVisible(
+            entry.zoneId,
+            navigationMode,
+            activeRoomId,
+            targetRoomId
+          )
+        ) {
+          continue;
+        }
+
+        const changed = stepZoneHysteresis(
+          entry.hysteresis,
+          true,
+          nowMs,
+          HIDE_DELAY_MS
+        );
+
+        if (entry.groupRef.current) {
+          entry.groupRef.current.visible = true;
+        }
+
+        if (changed) {
+          entry.onVisibilityChange(true);
+          anyChanged = true;
+        }
+      }
+
+      if (anyChanged || registryDirtyRef.current) {
+        syncVisibleZonesStore();
+        registryDirtyRef.current = false;
+      }
+    },
+    [syncVisibleZonesStore]
+  );
+
+  const registerZone = useCallback(
+    (config: RegisteredZoneConfig) => {
+      const existing = zonesRef.current.get(config.zoneId);
+      const { navigationMode, activeRoomId, targetRoomId } =
+        useMuseumStore.getState();
+      const forcedVisible = isZoneForcedVisible(
+        config.zoneId,
+        navigationMode,
+        activeRoomId,
+        targetRoomId
+      );
+      const initialHysteresis =
+        existing?.hysteresis ??
+        createZoneHysteresisState(config.initialVisible || forcedVisible);
+
+      if (forcedVisible && !initialHysteresis.visible) {
+        stepZoneHysteresis(
+          initialHysteresis,
+          true,
+          performance.now(),
+          HIDE_DELAY_MS
+        );
+      }
+
+      zonesRef.current.set(config.zoneId, {
+        ...config,
+        hysteresis: initialHysteresis,
+      });
+
+      if (config.groupRef.current) {
+        config.groupRef.current.visible = initialHysteresis.visible;
+      }
+      if (initialHysteresis.visible !== config.initialVisible) {
+        config.onVisibilityChange(initialHysteresis.visible);
+      }
+
+      registryDirtyRef.current = true;
+    },
+    []
+  );
 
   const unregisterZone = useCallback((zoneId: string) => {
     if (zonesRef.current.delete(zoneId)) {
       registryDirtyRef.current = true;
     }
   }, []);
+
+  useEffect(() => {
+    const initial = useMuseumStore.getState();
+    prewarmForcedZones(
+      initial.navigationMode,
+      initial.activeRoomId,
+      initial.targetRoomId
+    );
+
+    const unsubscribe = useMuseumStore.subscribe((state, prev) => {
+      if (
+        state.targetRoomId !== prev.targetRoomId ||
+        state.activeRoomId !== prev.activeRoomId ||
+        state.navigationMode !== prev.navigationMode
+      ) {
+        prewarmForcedZones(
+          state.navigationMode,
+          state.activeRoomId,
+          state.targetRoomId
+        );
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [prewarmForcedZones]);
 
   const registryValue = useMemo(
     () => ({ registerZone, unregisterZone }),
@@ -108,7 +233,7 @@ export function VisibilityManager({ children }: VisibilityManagerProps) {
       projScreenMatrixRef.current
     );
 
-    const { navigationMode, activeRoomId, targetRoomId, setVisibleZones } =
+    const { navigationMode, activeRoomId, targetRoomId } =
       useMuseumStore.getState();
     const nowMs = performance.now();
 
@@ -143,23 +268,7 @@ export function VisibilityManager({ children }: VisibilityManagerProps) {
     }
 
     if (anyChanged || registryDirtyRef.current) {
-      const nextVisible: string[] = [];
-      for (const entry of zonesRef.current.values()) {
-        if (entry.hysteresis.visible) {
-          nextVisible.push(entry.zoneId);
-        }
-      }
-
-      const prev = lastVisibleZonesRef.current;
-      const isSameList =
-        prev.length === nextVisible.length &&
-        prev.every((zoneId, idx) => zoneId === nextVisible[idx]);
-
-      if (!isSameList) {
-        lastVisibleZonesRef.current = nextVisible;
-        setVisibleZones(nextVisible);
-      }
-
+      syncVisibleZonesStore();
       registryDirtyRef.current = false;
     }
   });

@@ -10,7 +10,7 @@ import {
   getComputedRoomById,
   getHubPortalPlacements,
 } from '@/lib/roomLayout';
-import { clampInspectPosition } from '@/lib/spatialCollision';
+import { CAMERA_RADIUS, clampInspectPosition } from '@/lib/spatialCollision';
 
 export const EXTERIOR_HUB_START_POS: Vec3 = [0, 1.75, 19.5];
 export const EXTERIOR_HUB_END_POS: Vec3 = [0, 1.72, -0.8];
@@ -20,14 +20,21 @@ export const HUB_TO_ROOM_DURATION_SEC = 2.5;
 export const WALK_HEAD_BOB_AMPLITUDE = 0.015;
 export const WALK_HEAD_BOB_CYCLES = 4.5;
 
-export const ROOM_ADAPTIVE_MAX_YAW = 0.58;
+export const ROOM_ADAPTIVE_MAX_YAW = Math.PI / 2;
 export const ROOM_ADAPTIVE_MAX_PITCH = 0.05;
 export const STAIR_MAX_PITCH = 0.14;
 export const STAIR_PITCH_GAIN = 0.45;
-export const ROOM_EXHIBIT_FOCUS_LEAD_Z = 3.2;
-export const ROOM_EXHIBIT_PLATEAU_HALF_SPAN = 0.95;
-export const ROOM_EXHIBIT_INFLUENCE_HALF_SPAN = 2.2;
+export const ROOM_ENTRY_ZONE_WEIGHT = 0.25;
+export const ROOM_EXIT_ZONE_WEIGHT = 0.25;
+export const EXHIBIT_APPROACH_END = 0.30;
+export const EXHIBIT_DWELL_END = 0.72;
+export const EXHIBIT_ALIGNED_MIN_YAW = 1.25;
 export const STAIR_AXIS_X = 6.33;
+
+const DWELL_Z_DRIFT_HALF = 0.06;
+const MIN_FRAME_STEP_BACK_X = 0.9;
+const MAX_FRAME_STEP_BACK_X = 1.38;
+const WALL_STEP_BACK_SAFETY_MARGIN = 0.78;
 
 const MIN_TRANSITION_DURATION_SEC = 2.2;
 const MAX_TRANSITION_DURATION_SEC = 2.8;
@@ -55,6 +62,7 @@ export interface CameraPose {
 
 export interface RoomCameraPose extends CameraPose {
   nearestExhibitId: string | null;
+  isExhibitAligned: boolean;
 }
 
 const exteriorHubPathCache = new WeakMap<MuseumLayout, ArcLengthCameraPath>();
@@ -430,68 +438,163 @@ export function sampleRoomCameraPose(
   outPosition: THREE.Vector3 = new THREE.Vector3()
 ): RoomCameraPose {
   const t = clampUnit(progress);
-  const x = room.centerX;
   const y = room.floorElevationY + ROOM_WALK_EYE_Y;
-  const z = room.cameraStartZ + (room.cameraEndZ - room.cameraStartZ) * t;
+  const count = room.exhibits.length;
+
+  if (count === 0) {
+    const z = THREE.MathUtils.lerp(room.cameraStartZ, room.cameraEndZ, t);
+    outPosition.set(room.centerX, y, z);
+    return {
+      position: outPosition,
+      yaw: 0,
+      pitch: 0,
+      nearestExhibitId: null,
+      isExhibitAligned: false,
+    };
+  }
+
+  const totalWeight = ROOM_ENTRY_ZONE_WEIGHT + count + ROOM_EXIT_ZONE_WEIGHT;
+  const entryEnd = ROOM_ENTRY_ZONE_WEIGHT / totalWeight;
+  const segmentSpan = 1 / totalWeight;
+  const exitStart = entryEnd + count * segmentSpan;
+
+  const entryHandOffZ = THREE.MathUtils.lerp(
+    room.cameraStartZ,
+    room.exhibits[0].position[2],
+    0.42
+  );
+  const exitHandOffZ = THREE.MathUtils.lerp(
+    room.exhibits[count - 1].position[2],
+    room.cameraEndZ,
+    0.55
+  );
+
+  if (t < entryEnd) {
+    const entryPhase = quinticSmoothstep(entryEnd > 0 ? t / entryEnd : 1);
+    const z = THREE.MathUtils.lerp(room.cameraStartZ, entryHandOffZ, entryPhase);
+    outPosition.set(room.centerX, y, z);
+    const firstExhibit = room.exhibits[0];
+    const nearestExhibitId =
+      Math.abs(z - firstExhibit.centerAxisZ) <= BAY_SPACING * 0.55
+        ? firstExhibit.id
+        : null;
+
+    return {
+      position: outPosition,
+      yaw: 0,
+      pitch: 0,
+      nearestExhibitId,
+      isExhibitAligned: false,
+    };
+  }
+
+  if (t >= exitStart) {
+    const exitPhase = quinticSmoothstep(
+      clampUnit((t - exitStart) / Math.max(1e-6, 1 - exitStart))
+    );
+    const z = THREE.MathUtils.lerp(exitHandOffZ, room.cameraEndZ, exitPhase);
+    outPosition.set(room.centerX, y, z);
+    const lastExhibit = room.exhibits[count - 1];
+    const nearestExhibitId =
+      Math.abs(z - lastExhibit.centerAxisZ) <= BAY_SPACING * 0.55
+        ? lastExhibit.id
+        : null;
+
+    return {
+      position: outPosition,
+      yaw: 0,
+      pitch: 0,
+      nearestExhibitId,
+      isExhibitAligned: false,
+    };
+  }
+
+  const index = Math.min(
+    count - 1,
+    Math.max(0, Math.floor((t - entryEnd) / segmentSpan))
+  );
+  const u = clampUnit((t - (entryEnd + index * segmentSpan)) / segmentSpan);
+  const exhibit = room.exhibits[index];
+
+  const zFocus = exhibit.position[2];
+  const zIn =
+    index === 0
+      ? entryHandOffZ
+      : (room.exhibits[index - 1].position[2] + zFocus) * 0.5;
+  const zOut =
+    index === count - 1
+      ? exitHandOffZ
+      : (zFocus + room.exhibits[index + 1].position[2]) * 0.5;
+
+  const driftSign = Math.sign(zOut - zIn) || -1;
+  const driftHalf = Math.min(
+    DWELL_Z_DRIFT_HALF,
+    Math.abs(zIn - zFocus) * 0.25,
+    Math.abs(zOut - zFocus) * 0.25
+  );
+  const zDwellStart = zFocus - driftSign * driftHalf;
+  const zDwellEnd = zFocus + driftSign * driftHalf;
+
+  let z: number;
+  let focusWeight: number;
+  let inDwellPlateau = false;
+
+  if (u < EXHIBIT_APPROACH_END) {
+    const eased = quinticSmoothstep(u / EXHIBIT_APPROACH_END);
+    z = THREE.MathUtils.lerp(zIn, zDwellStart, eased);
+    focusWeight = eased;
+  } else if (u <= EXHIBIT_DWELL_END) {
+    const phase =
+      (u - EXHIBIT_APPROACH_END) / (EXHIBIT_DWELL_END - EXHIBIT_APPROACH_END);
+    z = THREE.MathUtils.lerp(zDwellStart, zDwellEnd, quinticSmoothstep(phase));
+    focusWeight = 1;
+    inDwellPlateau = true;
+  } else {
+    const eased = quinticSmoothstep(
+      (u - EXHIBIT_DWELL_END) / (1 - EXHIBIT_DWELL_END)
+    );
+    z = THREE.MathUtils.lerp(zDwellEnd, zOut, eased);
+    focusWeight = 1 - eased;
+  }
+
+  const sideSign = exhibit.side === 'left' ? 1 : -1;
+  const yaw = sideSign * ROOM_ADAPTIVE_MAX_YAW * focusWeight;
+
+  const desiredStepBack = THREE.MathUtils.clamp(
+    exhibit.dimensions.width * 0.48,
+    MIN_FRAME_STEP_BACK_X,
+    MAX_FRAME_STEP_BACK_X
+  );
+  const maxSafeStepBack = Math.max(
+    0,
+    room.width / 2 - CAMERA_RADIUS - WALL_STEP_BACK_SAFETY_MARGIN
+  );
+  const stepBack = Math.min(desiredStepBack, maxSafeStepBack) * focusWeight;
+  const x = room.centerX + sideSign * stepBack;
+
   outPosition.set(x, y, z);
 
-  let nearestExhibitId: string | null = null;
-  let bestDist = Infinity;
-  let rawYaw = 0;
-  let rawPitch = 0;
+  const frameHoriz = Math.hypot(
+    exhibit.position[0] - x,
+    exhibit.position[2] - z
+  );
+  const rawPitch =
+    Math.atan2(exhibit.position[1] - y, Math.max(0.5, frameHoriz)) * focusWeight;
+  const pitch = THREE.MathUtils.clamp(
+    rawPitch,
+    -ROOM_ADAPTIVE_MAX_PITCH,
+    ROOM_ADAPTIVE_MAX_PITCH
+  );
 
-  for (let i = 0; i < room.exhibits.length; i++) {
-    const exhibit = room.exhibits[i];
-    const axisDist = Math.abs(z - exhibit.centerAxisZ);
-    if (axisDist < bestDist) {
-      bestDist = axisDist;
-      nearestExhibitId = exhibit.id;
-    }
-
-    const focusZ = exhibit.centerAxisZ + ROOM_EXHIBIT_FOCUS_LEAD_Z;
-    const distFromFocus = Math.abs(z - focusZ);
-    if (distFromFocus >= ROOM_EXHIBIT_INFLUENCE_HALF_SPAN) continue;
-
-    const fadeSpan =
-      ROOM_EXHIBIT_INFLUENCE_HALF_SPAN - ROOM_EXHIBIT_PLATEAU_HALF_SPAN;
-    const u =
-      distFromFocus <= ROOM_EXHIBIT_PLATEAU_HALF_SPAN
-        ? 1
-        : clampUnit(1 - (distFromFocus - ROOM_EXHIBIT_PLATEAU_HALF_SPAN) / fadeSpan);
-    if (u <= 0) continue;
-
-    const weight = quinticSmoothstep(u);
-    const sideSign = exhibit.side === 'left' ? 1 : -1;
-    rawYaw += sideSign * ROOM_ADAPTIVE_MAX_YAW * weight;
-
-    const frameHoriz = Math.hypot(
-      exhibit.position[0] - x,
-      exhibit.centerAxisZ - z
-    );
-    const frameAngle = Math.atan2(
-      exhibit.position[1] - y,
-      Math.max(0.5, frameHoriz)
-    );
-    rawPitch += frameAngle * weight;
-  }
-
-  if (bestDist > BAY_SPACING * 0.55) {
-    nearestExhibitId = null;
-  }
+  const isExhibitAligned =
+    inDwellPlateau && Math.abs(yaw) > EXHIBIT_ALIGNED_MIN_YAW;
 
   return {
     position: outPosition,
-    yaw: THREE.MathUtils.clamp(
-      rawYaw,
-      -ROOM_ADAPTIVE_MAX_YAW,
-      ROOM_ADAPTIVE_MAX_YAW
-    ),
-    pitch: THREE.MathUtils.clamp(
-      rawPitch,
-      -ROOM_ADAPTIVE_MAX_PITCH,
-      ROOM_ADAPTIVE_MAX_PITCH
-    ),
-    nearestExhibitId,
+    yaw,
+    pitch,
+    nearestExhibitId: exhibit.id,
+    isExhibitAligned,
   };
 }
 

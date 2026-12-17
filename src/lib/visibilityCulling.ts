@@ -39,6 +39,54 @@ export function updateCameraFrustum(
   return outFrustum;
 }
 
+export function getCorridorZoneId(roomId: string): string {
+  return `corridor-${roomId}`;
+}
+
+export function isZoneForcedVisible(
+  zoneId: string,
+  navMode: NavigationMode,
+  activeRoomId: string | null,
+  targetRoomId: string | null
+): boolean {
+  if (targetRoomId !== null) {
+    if (
+      zoneId === targetRoomId ||
+      zoneId === getCorridorZoneId(targetRoomId) ||
+      zoneId === 'hub'
+    ) {
+      return true;
+    }
+  }
+
+  if (navMode === 'transitioning') {
+    if (zoneId === 'hub') {
+      return true;
+    }
+    if (
+      activeRoomId !== null &&
+      (zoneId === activeRoomId || zoneId === getCorridorZoneId(activeRoomId))
+    ) {
+      return true;
+    }
+    if (
+      targetRoomId !== null &&
+      (zoneId === targetRoomId || zoneId === getCorridorZoneId(targetRoomId))
+    ) {
+      return true;
+    }
+  }
+
+  if (
+    activeRoomId !== null &&
+    (zoneId === activeRoomId || zoneId === getCorridorZoneId(activeRoomId))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function evaluateZoneVisibility({
   camera,
   frustum,
@@ -48,7 +96,7 @@ export function evaluateZoneVisibility({
   activeRoomId,
   targetRoomId,
 }: ZoneVisibilityInput): boolean {
-  if (zoneId === activeRoomId || zoneId === targetRoomId) {
+  if (isZoneForcedVisible(zoneId, navMode, activeRoomId, targetRoomId)) {
     return true;
   }
 
@@ -59,13 +107,16 @@ export function evaluateZoneVisibility({
   if (
     zoneId === 'hub' &&
     (navMode === 'hub' ||
-      navMode === 'transitioning' ||
       (navMode === 'exterior' && camera.position.z <= EXTERIOR_HUB_PROXIMITY_Z))
   ) {
     return true;
   }
 
-  // Non-active/non-target gallery wings are enclosed behind Hub and wing walls
+  if (zoneId === 'hub' && navMode === 'room') {
+    return false;
+  }
+
+  // Non-active/non-target gallery wings and corridors are enclosed behind Hub and wing walls
   if (zoneId !== 'exterior' && zoneId !== 'hub') {
     return false;
   }

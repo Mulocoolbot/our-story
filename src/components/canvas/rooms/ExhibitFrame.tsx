@@ -11,6 +11,7 @@ import {
   useZoneEverActivated,
 } from '@/components/canvas/VisibilityZone';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
+import { useMuseumStore } from '@/store/useMuseumStore';
 
 const loadedImageElementCache = new Map<string, HTMLImageElement>();
 
@@ -76,6 +77,10 @@ export function ExhibitFrame({
 }: ExhibitFrameProps) {
   const isZoneActive = useZoneActive();
   const hasZoneActivated = useZoneEverActivated();
+  const isTargetRoom = useMuseumStore(
+    (state) => state.targetRoomId === layout.roomId
+  );
+  const shouldLoadMedia = isZoneActive || hasZoneActivated || isTargetRoom;
   const [hovered, setHovered] = useState(false);
   const [loadedImage, setLoadedImage] = useState<{
     src: string;
@@ -88,7 +93,11 @@ export function ExhibitFrame({
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
 
   const { width: frameW, height: frameH } = layout.dimensions;
-  const active = isInspected || hovered;
+  const activeHovered = isZoneActive && hovered;
+  const active = isInspected || activeHovered;
+  const interactiveRaycast = isZoneActive
+    ? THREE.Mesh.prototype.raycast
+    : NOOP_RAYCAST;
   const matInset = 0.09;
   const innerW = Math.max(0.4, frameW - matInset * 2);
   const innerH = Math.max(0.4, frameH - matInset * 2);
@@ -98,14 +107,14 @@ export function ExhibitFrame({
   const videoSrc = exhibit.mediaType === 'video' ? exhibit.src : undefined;
 
   useEffect(() => {
-    document.body.style.cursor = hovered ? 'pointer' : 'auto';
+    document.body.style.cursor = activeHovered ? 'pointer' : 'auto';
     return () => {
       document.body.style.cursor = 'auto';
     };
-  }, [hovered]);
+  }, [activeHovered]);
 
   const cachedImageTexture = useMemo(() => {
-    if (!hasZoneActivated || !imageSrc) return null;
+    if (!shouldLoadMedia || !imageSrc) return null;
     const img = loadedImageElementCache.get(imageSrc);
     if (!img) return null;
     const tex = new THREE.Texture(img);
@@ -119,7 +128,7 @@ export function ExhibitFrame({
       innerH
     );
     return tex;
-  }, [hasZoneActivated, imageSrc, innerW, innerH]);
+  }, [shouldLoadMedia, imageSrc, innerW, innerH]);
 
   useEffect(() => {
     return () => {
@@ -129,7 +138,7 @@ export function ExhibitFrame({
 
   useEffect(() => {
     if (
-      !hasZoneActivated ||
+      !shouldLoadMedia ||
       !imageSrc ||
       loadedImageElementCache.has(imageSrc)
     ) {
@@ -178,10 +187,10 @@ export function ExhibitFrame({
         loadedTexture.dispose();
       }
     };
-  }, [hasZoneActivated, imageSrc, innerW, innerH]);
+  }, [shouldLoadMedia, imageSrc, innerW, innerH]);
 
   useEffect(() => {
-    if (!hasZoneActivated || !videoSrc) {
+    if (!shouldLoadMedia || !videoSrc) {
       videoElementRef.current = null;
       return;
     }
@@ -234,7 +243,7 @@ export function ExhibitFrame({
       videoElementRef.current = null;
       tex.dispose();
     };
-  }, [hasZoneActivated, videoSrc, innerW, innerH]);
+  }, [shouldLoadMedia, videoSrc, innerW, innerH]);
 
   useEffect(() => {
     const video = videoElementRef.current;
@@ -329,45 +338,65 @@ export function ExhibitFrame({
       position={layout.position}
       rotation={layout.rotation}
       onClick={(e) => {
+        if (!isZoneActive) return;
         e.stopPropagation();
         onSelect(exhibit.id);
       }}
       onPointerOver={(e) => {
+        if (!isZoneActive) return;
         e.stopPropagation();
         setHovered(true);
       }}
       onPointerOut={() => setHovered(false)}
     >
       {/* Brushed Muted Brass Outer Frame */}
-      <mesh castShadow receiveShadow material={currentBrassMaterial}>
+      <mesh
+        castShadow
+        receiveShadow
+        raycast={interactiveRaycast}
+        material={currentBrassMaterial}
+      >
         <boxGeometry args={[frameW + 0.16, frameH + 0.16, 0.07]} />
       </mesh>
 
       {/* Thin Passe-Partout / Mat Board (#EAE6DF) */}
-      <mesh position={[0, 0, 0.037]} material={matBoardMaterial}>
+      <mesh
+        position={[0, 0, 0.037]}
+        raycast={interactiveRaycast}
+        material={matBoardMaterial}
+      >
         <planeGeometry args={[frameW + 0.02, frameH + 0.02]} />
       </mesh>
 
       {/* Inner Canvas / Media Surface */}
       {mediaMaterial ? (
-        <mesh position={[0, 0, 0.041]} material={mediaMaterial}>
+        <mesh
+          position={[0, 0, 0.041]}
+          raycast={interactiveRaycast}
+          material={mediaMaterial}
+        >
           <planeGeometry args={[innerW, innerH]} />
         </mesh>
       ) : (
         <group position={[0, 0, 0.041]}>
-          <mesh material={placeholderCanvasMaterial}>
+          <mesh
+            raycast={interactiveRaycast}
+            material={placeholderCanvasMaterial}
+          >
             <planeGeometry args={[innerW, innerH]} />
           </mesh>
 
           {/* Editorial Hairline Border Inside Canvas */}
           <mesh
             position={[0, innerH * 0.42, 0.003]}
+            raycast={NOOP_RAYCAST}
             material={currentBrassMaterial}
           >
             <boxGeometry args={[innerW * 0.72, 0.006, 0.002]} />
           </mesh>
           <mesh
             position={[0, -innerH * 0.42, 0.003]}
+            raycast={NOOP_RAYCAST}
             material={currentBrassMaterial}
           >
             <boxGeometry args={[innerW * 0.72, 0.006, 0.002]} />
@@ -378,6 +407,7 @@ export function ExhibitFrame({
             <group position={[0, 0.24, 0.004]}>
               <mesh
                 position={[-0.08, 0, 0]}
+                raycast={NOOP_RAYCAST}
                 material={currentBrassMaterial}
               >
                 <boxGeometry args={[0.01, 0.18, 0.002]} />
@@ -385,6 +415,7 @@ export function ExhibitFrame({
               <mesh
                 position={[0, 0.045, 0]}
                 rotation={[0, 0, -Math.PI / 6]}
+                raycast={NOOP_RAYCAST}
                 material={currentBrassMaterial}
               >
                 <boxGeometry args={[0.18, 0.01, 0.002]} />
@@ -392,6 +423,7 @@ export function ExhibitFrame({
               <mesh
                 position={[0, -0.045, 0]}
                 rotation={[0, 0, Math.PI / 6]}
+                raycast={NOOP_RAYCAST}
                 material={currentBrassMaterial}
               >
                 <boxGeometry args={[0.18, 0.01, 0.002]} />
@@ -446,10 +478,14 @@ export function ExhibitFrame({
 
       {/* Ceiling Track Lamp Head & Volumetric Spotlight Cone */}
       <group position={[0, 3.15, 0.95]} rotation={[0.32, 0, 0]}>
-        <mesh material={fixtureHousingMaterial}>
+        <mesh raycast={NOOP_RAYCAST} material={fixtureHousingMaterial}>
           <cylinderGeometry args={[0.055, 0.075, 0.2, 16]} />
         </mesh>
-        <mesh position={[0, -0.1, 0]} material={currentBrassMaterial}>
+        <mesh
+          position={[0, -0.1, 0]}
+          raycast={NOOP_RAYCAST}
+          material={currentBrassMaterial}
+        >
           <cylinderGeometry args={[0.068, 0.068, 0.02, 16]} />
         </mesh>
       </group>

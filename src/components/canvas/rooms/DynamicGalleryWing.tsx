@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Text, useTexture } from '@react-three/drei';
+import * as THREE from 'three';
 import { audioManager } from '@/lib/audioManager';
 import {
   MUSEUM_CC0_TEXTURE_PATHS,
@@ -53,58 +54,82 @@ function WishlistPortalGate({
 }: WishlistPortalGateProps) {
   const isZoneActive = useZoneActive();
   const [hovered, setHovered] = useState(false);
+  const activeHovered = isZoneActive && hovered;
 
   useEffect(() => {
-    document.body.style.cursor = hovered ? 'pointer' : 'auto';
+    document.body.style.cursor = activeHovered ? 'pointer' : 'auto';
     return () => {
       document.body.style.cursor = 'auto';
     };
-  }, [hovered]);
+  }, [activeHovered]);
 
   const portalW = portal.width;
   const portalH = portal.height;
-  const activeBrass = hovered ? brassHoverMaterial : brassMaterial;
+  const activeBrass = activeHovered ? brassHoverMaterial : brassMaterial;
+  const interactiveRaycast = isZoneActive
+    ? THREE.Mesh.prototype.raycast
+    : NOOP_RAYCAST;
 
   return (
     <group
       name="wishlist-portal"
       position={portal.position}
       onClick={(e) => {
+        if (!isZoneActive) return;
         e.stopPropagation();
         onEnterWishlist();
       }}
       onPointerOver={(e) => {
+        if (!isZoneActive) return;
         e.stopPropagation();
         setHovered(true);
       }}
       onPointerOut={() => setHovered(false)}
     >
-      <mesh position={[0, portalH / 2, 0.02]} material={recessMaterial}>
+      <mesh
+        position={[0, portalH / 2, 0.02]}
+        raycast={interactiveRaycast}
+        material={recessMaterial}
+      >
         <boxGeometry args={[portalW, portalH, 0.06]} />
       </mesh>
 
       {/* Brushed Brass Arch Frame */}
       <mesh
         position={[-portalW / 2, portalH / 2, 0.05]}
+        raycast={interactiveRaycast}
         material={activeBrass}
       >
         <boxGeometry args={[0.09, portalH, 0.12]} />
       </mesh>
-      <mesh position={[portalW / 2, portalH / 2, 0.05]} material={activeBrass}>
+      <mesh
+        position={[portalW / 2, portalH / 2, 0.05]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
         <boxGeometry args={[0.09, portalH, 0.12]} />
       </mesh>
-      <mesh position={[0, portalH, 0.05]} material={activeBrass}>
+      <mesh
+        position={[0, portalH, 0.05]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
         <boxGeometry args={[portalW + 0.09, 0.09, 0.12]} />
       </mesh>
 
       {/* Warm Perimeter Threshold Cove Trim */}
       <mesh
         position={[0, portalH - 0.08, 0.04]}
+        raycast={NOOP_RAYCAST}
         material={coveMaterial}
       >
         <boxGeometry args={[portalW - 0.16, 0.025, 0.02]} />
       </mesh>
-      <mesh position={[0, 0.03, 0.05]} material={coveMaterial}>
+      <mesh
+        position={[0, 0.03, 0.05]}
+        raycast={NOOP_RAYCAST}
+        material={coveMaterial}
+      >
         <boxGeometry args={[portalW - 0.12, 0.02, 0.06]} />
       </mesh>
 
@@ -369,6 +394,15 @@ export function DynamicGalleryWing({
             material={materials.mutedBrass}
           >
             <boxGeometry args={[CORRIDOR_WIDTH + 0.07, 0.07, 0.42]} />
+          </mesh>
+          <mesh position={[0, 0.006, 0]} material={materials.mutedBrass}>
+            <boxGeometry args={[CORRIDOR_WIDTH - 0.06, 0.012, 0.42]} />
+          </mesh>
+          <mesh
+            position={[0, CORRIDOR_HEIGHT - 0.07, 0.22]}
+            material={materials.coveEmissive}
+          >
+            <boxGeometry args={[CORRIDOR_WIDTH - 0.16, 0.024, 0.02]} />
           </mesh>
         </group>
 

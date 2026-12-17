@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   Suspense,
   useCallback,
   useEffect,
@@ -19,10 +20,12 @@ import {
 import * as THREE from 'three';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
 import type { AABB } from '@/lib/spatialCollision';
+import { getCorridorZoneId } from '@/lib/visibilityCulling';
 import { useMuseumStore } from '@/store/useMuseumStore';
 import { CameraRig } from './CameraRig';
 import { Lighting } from './Lighting';
 import { VisibilityManager, VisibilityZone } from './VisibilityZone';
+import { ConnectorCorridor } from './rooms/ConnectorCorridor';
 import { DynamicGalleryWing } from './rooms/DynamicGalleryWing';
 import { LobbyHub } from './rooms/LobbyHub';
 import { MuseumExterior } from './rooms/MuseumExterior';
@@ -148,7 +151,7 @@ export function MuseumCanvas() {
   }
 
   return (
-    <div className="fixed inset-0 z-0 h-screen w-screen touch-none overscroll-none bg-[#0E0D0C]">
+    <div className="museum-viewport-root fixed inset-0 z-0 w-screen touch-none overscroll-none bg-[#0E0D0C]">
       <Canvas
         className="touch-none overscroll-none"
         shadows="percentage"
@@ -188,6 +191,19 @@ export function MuseumCanvas() {
               />
             </VisibilityZone>
             {layout.wings.map((room) => {
+              const corridor = room.connectorCorridor;
+              const corridorZoneId = getCorridorZoneId(room.id);
+              const corridorBounds: AABB = boundsByZoneId.get(
+                corridorZoneId
+              ) ?? {
+                id: `walkable-${corridorZoneId}`,
+                minX: corridor.minX,
+                maxX: corridor.maxX,
+                minY: corridor.floorY,
+                maxY: corridor.floorY + corridor.height,
+                minZ: corridor.zNorth,
+                maxZ: corridor.zSouth,
+              };
               const roomBounds: AABB = boundsByZoneId.get(room.id) ?? {
                 id: `walkable-${room.id}`,
                 minX: room.centerX - room.width / 2,
@@ -198,17 +214,25 @@ export function MuseumCanvas() {
                 maxZ: room.zStart,
               };
               return (
-                <VisibilityZone
-                  key={room.id}
-                  zoneId={room.id}
-                  bounds={roomBounds}
-                  initialVisible={false}
-                >
-                  <DynamicGalleryWing
-                    room={room}
-                    wishlistPortal={layout.wishlistPortal}
-                  />
-                </VisibilityZone>
+                <Fragment key={room.id}>
+                  <VisibilityZone
+                    zoneId={corridorZoneId}
+                    bounds={corridorBounds}
+                    initialVisible={false}
+                  >
+                    <ConnectorCorridor corridor={corridor} />
+                  </VisibilityZone>
+                  <VisibilityZone
+                    zoneId={room.id}
+                    bounds={roomBounds}
+                    initialVisible={false}
+                  >
+                    <DynamicGalleryWing
+                      room={room}
+                      wishlistPortal={layout.wishlistPortal}
+                    />
+                  </VisibilityZone>
+                </Fragment>
               );
             })}
           </Suspense>
