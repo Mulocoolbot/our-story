@@ -30,6 +30,14 @@ export interface CreateWishlistItemInput {
   targetNote?: string;
 }
 
+export interface UpdateWishlistItemInput {
+  title?: string;
+  location?: string;
+  category?: WishlistCategory;
+  targetNote?: string;
+  status?: WishlistStatus;
+}
+
 export interface WishlistMutationResult {
   ok: boolean;
   item?: WishlistItem;
@@ -79,6 +87,10 @@ export interface MuseumState {
   fetchWishlist: () => Promise<void>;
   createWishlistItem: (
     input: CreateWishlistItemInput
+  ) => Promise<WishlistMutationResult>;
+  updateWishlistItem: (
+    id: string,
+    input: UpdateWishlistItemInput
   ) => Promise<WishlistMutationResult>;
   toggleWishlistStatus: (
     id: string,
@@ -484,6 +496,60 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
       return { ok: true, item: created };
     } catch {
       return { ok: false, error: 'Network error while saving wishlist entry.' };
+    }
+  },
+
+  updateWishlistItem: async (id: string, input: UpdateWishlistItemInput) => {
+    if (!get().curator) {
+      return { ok: false, error: 'Curator authentication is required.' };
+    }
+
+    try {
+      const response = await fetch(`/api/wishlist/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(input),
+      });
+
+      if (response.status === 401) {
+        set({
+          curator: null,
+          isSidebarOpen: false,
+          isWishlistBookOpen: false,
+          wishlistItems: [],
+          wishlistLoading: false,
+          wishlistError: null,
+        });
+        return { ok: false, error: 'Curator session expired.' };
+      }
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(
+          response,
+          'Failed to update wishlist entry.'
+        );
+        return { ok: false, error: message };
+      }
+
+      const data = (await response.json()) as WishlistItemApiResponse;
+      const updated = data.item as WishlistItem | undefined;
+      if (!updated) {
+        return { ok: false, error: 'Unexpected response from wishlist API.' };
+      }
+
+      set((state) => ({
+        wishlistItems: state.wishlistItems.map((item) =>
+          item.id === id ? updated : item
+        ),
+        wishlistError: null,
+      }));
+      return { ok: true, item: updated };
+    } catch {
+      return {
+        ok: false,
+        error: 'Network error while updating wishlist entry.',
+      };
     }
   },
 

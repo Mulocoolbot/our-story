@@ -231,10 +231,7 @@ export function MuseumCanvas() {
                     bounds={roomBounds}
                     initialVisible={false}
                   >
-                    <DynamicGalleryWing
-                      room={room}
-                      wishlistPortal={layout.wishlistPortal}
-                    />
+                    <DynamicGalleryWing room={room} />
                   </VisibilityZone>
                 </Fragment>
               );

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { CuratorSidebar } from '@/components/curator/CuratorSidebar';
 import { InspectDrawer } from '@/components/hud/InspectDrawer';
+import { LandscapeLockGuard } from '@/components/hud/LandscapeLockGuard';
 import { MuseumHUD } from '@/components/hud/MuseumHUD';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
@@ -63,6 +64,7 @@ export default function HomePage() {
       <MuseumHUD />
       <InspectDrawer />
       <CuratorSidebar />
+      <LandscapeLockGuard />
     </main>
   );
 }

@@ -7,14 +7,16 @@ import { createFeatherVaneTexture } from '@/lib/bookPageTextures';
 
 interface QuillPen3DProps {
   visible: boolean;
-  isWritingMode: boolean;
-  onToggleWritingMode: () => void;
+  isCreateMode: boolean;
+  createTargetPos: readonly [number, number, number] | null;
+  onQuillClick: () => void;
 }
 
 export function QuillPen3D({
   visible,
-  isWritingMode,
-  onToggleWritingMode,
+  isCreateMode,
+  createTargetPos,
+  onQuillClick,
 }: QuillPen3DProps) {
   const groupRef = useRef<THREE.Group>(null);
   const [hovered, setHovered] = useState(false);
@@ -40,7 +42,6 @@ export function QuillPen3D({
       const vx = pos.getX(i);
       const vy = pos.getY(i);
       const t = (vy + 0.74) / 1.48;
-      // Curve vane gently along the rachis and arch the feather barbs slightly in Z
       const spineBendX = Math.pow(t, 1.8) * 0.06;
       const archZ = -Math.abs(vx) * 0.18 + Math.sin(t * Math.PI) * 0.04;
       pos.setX(i, vx + spineBendX);
@@ -102,7 +103,6 @@ export function QuillPen3D({
     const safeDelta = Math.min(delta, 0.1);
     const alpha = 1 - Math.exp(-8.5 * safeDelta);
 
-    // Resting behind top-right of the open 3D book so only upper plumes peek out
     let targetX = 1.44;
     let targetY = 0.72;
     let targetZ = -0.26;
@@ -113,10 +113,10 @@ export function QuillPen3D({
     if (!visible) {
       targetY = 0.35;
       targetZ = -0.45;
-    } else if (isWritingMode) {
-      targetX = 1.88;
-      targetY = -0.02;
-      targetZ = 0.36;
+    } else if (isCreateMode && createTargetPos) {
+      targetX = createTargetPos[0] + 0.56;
+      targetY = createTargetPos[1] + 0.36;
+      targetZ = createTargetPos[2] + 0.24;
       targetRotX = -0.22;
       targetRotY = -0.18;
       targetRotZ = 0.36;
@@ -139,7 +139,7 @@ export function QuillPen3D({
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation();
     if (!visible) return;
-    onToggleWritingMode();
+    onQuillClick();
   };
 
   return (

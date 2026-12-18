@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
+import type { BookPageModel } from '@/lib/bookPagination';
 import {
   createLeatherPbrTextures,
   createPageEdgeTexture,
@@ -12,74 +13,362 @@ export const BOOK_PAGE_W = 1.8;
 export const BOOK_PAGE_H = 2.4;
 export const BOOK_COVER_W = 1.9;
 export const BOOK_COVER_H = 2.52;
-export const BOOK_COVER_T = 0.055;
+export const BOOK_COVER_T = 0.024;
 export const BOOK_BLOCK_T = 0.13;
+export const LEAF_Z_STEP = 0.008;
+export const COVER_EXTRA_GAP = 0.018;
 
-export interface PageFlipRuntimeState {
-  active: boolean;
-  direction: 'next' | 'prev';
-  progress: number;
+export interface BookLeafRenderItem {
+  leafIndex: number;
+  frontPage: BookPageModel;
+  backPage: BookPageModel;
+  frontTexture: THREE.CanvasTexture;
+  backTexture: THREE.CanvasTexture;
+  isFrontCover: boolean;
+  isBackCover: boolean;
 }
 
-interface BookMesh3DProps {
-  frontCoverTexture: THREE.CanvasTexture;
-  leftPageTexture: THREE.CanvasTexture;
-  rightPageTexture: THREE.CanvasTexture;
-  turnFrontTexture: THREE.CanvasTexture;
-  turnBackTexture: THREE.CanvasTexture;
-  coverAngleRef: MutableRefObject<number>;
-  flipStateRef: MutableRefObject<PageFlipRuntimeState>;
-  isCoverOpen: boolean;
-  onCoverClick: () => void;
-  onLeftPageClick: (u: number, v: number) => void;
-  onRightPageClick: (u: number, v: number) => void;
+export interface BookMesh3DProps {
+  leaves: readonly BookLeafRenderItem[];
+  bookTurnProgressRef: MutableRefObject<number>;
+  onLeafFaceClick: (
+    leafIndex: number,
+    face: 'front' | 'back',
+    u: number,
+    v: number
+  ) => void;
   onPageHover: (side: 'left' | 'right' | null) => void;
 }
 
 const SHEET_SEGS_X = 24;
 const SHEET_SEGS_Y = 4;
+const SPINE_RIB_OFFSETS = [-0.88, -0.3, 0.3, 0.88] as const;
 
-function deformTurningSheetGeometry(
+export function computeBookCenterX(progress: number, totalLeaves: number): number {
+  if (totalLeaves <= 0) return 0;
+  const frontClosedT = 1 - THREE.MathUtils.clamp(progress, 0, 1);
+  const backClosedT = THREE.MathUtils.clamp(progress - (totalLeaves - 1), 0, 1);
+  return (backClosedT - frontClosedT) * (BOOK_COVER_W * 0.5);
+}
+
+function computeLeafTransform(
+  leafIndex: number,
+  totalLeaves: number,
+  progress: number
+): { localFlip: number; rotationY: number; leafZ: number } {
+  const localFlip = THREE.MathUtils.clamp(progress - leafIndex, 0, 1);
+  const rotationY = -localFlip * Math.PI * 0.985;
+
+  const isFront = leafIndex === 0;
+  const isBack = leafIndex === totalLeaves - 1;
+  const zRight =
+    (totalLeaves - 1 - leafIndex) * LEAF_Z_STEP +
+    (isFront ? COVER_EXTRA_GAP : 0) -
+    (isBack ? COVER_EXTRA_GAP : 0);
+  const zLeft =
+    leafIndex * LEAF_Z_STEP +
+    (isBack ? COVER_EXTRA_GAP : 0) -
+    (isFront ? COVER_EXTRA_GAP : 0);
+
+  const arcPeak = Math.max(0.032, totalLeaves * LEAF_Z_STEP * 0.65) + 0.024;
+  const turnArcLift = Math.sin(localFlip * Math.PI) * arcPeak;
+  const leafZ = THREE.MathUtils.lerp(zRight, zLeft, localFlip) + turnArcLift;
+
+  return { localFlip, rotationY, leafZ };
+}
+
+function deformSheetGeometry(
   geometry: THREE.BufferGeometry,
   basePositions: Float32Array,
-  progress: number
-) {
+  localFlip: number
+): void {
   const posAttr = geometry.attributes.position as THREE.BufferAttribute;
-  const p = THREE.MathUtils.clamp(progress, 0, 1);
-  const curlAmp = Math.sin(p * Math.PI) * 0.36;
+  const p = THREE.MathUtils.clamp(localFlip, 0, 1);
+  const sinFlip = Math.sin(p * Math.PI);
+  const curlAmp = sinFlip * 0.34;
 
   for (let i = 0; i < posAttr.count; i++) {
     const idx = i * 3;
     const bx = basePositions[idx];
     const by = basePositions[idx + 1];
     const u = bx / BOOK_PAGE_W;
-    const vNorm = by / (BOOK_PAGE_H / 2);
+    const vNorm = by / (BOOK_PAGE_H * 0.5);
     const bell = Math.sin(u * Math.PI) * curlAmp;
-    const cornerLift =
-      Math.pow(u, 1.8) * vNorm * Math.sin(p * Math.PI) * 0.045;
+    const cornerLift = Math.pow(u, 1.8) * vNorm * sinFlip * 0.04;
     posAttr.setXYZ(i, bx, by, bell + cornerLift);
   }
+
   posAttr.needsUpdate = true;
   geometry.computeVertexNormals();
 }
 
+function restoreFlatSheetGeometry(
+  geometry: THREE.BufferGeometry,
+  basePositions: Float32Array
+): void {
+  const posAttr = geometry.attributes.position as THREE.BufferAttribute;
+  (posAttr.array as Float32Array).set(basePositions);
+  posAttr.needsUpdate = true;
+  geometry.computeVertexNormals();
+}
+
+interface CoverLeafMeshProps {
+  leaf: BookLeafRenderItem;
+  totalLeaves: number;
+  bookTurnProgressRef: MutableRefObject<number>;
+  coverBoardGeo: THREE.BoxGeometry;
+  coverFaceGeo: THREE.PlaneGeometry;
+  cornerCapGeo: THREE.BoxGeometry;
+  leatherMat: THREE.MeshStandardMaterial;
+  brassMat: THREE.MeshStandardMaterial;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  onLeafFaceClick: BookMesh3DProps['onLeafFaceClick'];
+  onPageHover: BookMesh3DProps['onPageHover'];
+}
+
+function CoverLeafMesh({
+  leaf,
+  totalLeaves,
+  bookTurnProgressRef,
+  coverBoardGeo,
+  coverFaceGeo,
+  cornerCapGeo,
+  leatherMat,
+  brassMat,
+  roughnessMap,
+  bumpMap,
+  onLeafFaceClick,
+  onPageHover,
+}: CoverLeafMeshProps) {
+  const hingeRef = useRef<THREE.Group>(null);
+
+  useFrame(() => {
+    const hinge = hingeRef.current;
+    if (!hinge) return;
+
+    const { rotationY, leafZ } = computeLeafTransform(
+      leaf.leafIndex,
+      totalLeaves,
+      bookTurnProgressRef.current
+    );
+    hinge.rotation.y = rotationY;
+    hinge.position.z = leafZ;
+  });
+
+  const handleFrontClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (!event.uv) return;
+    onLeafFaceClick(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
+  };
+
+  const handleBackClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (!event.uv) return;
+    onLeafFaceClick(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
+  };
+
+  return (
+    <group ref={hingeRef} position={[0, 0, 0]}>
+      <mesh
+        geometry={coverBoardGeo}
+        material={leatherMat}
+        castShadow
+        receiveShadow
+      />
+      <mesh
+        geometry={cornerCapGeo}
+        material={brassMat}
+        position={[BOOK_COVER_W - 0.065, BOOK_COVER_H / 2 - 0.065, 0]}
+      />
+      <mesh
+        geometry={cornerCapGeo}
+        material={brassMat}
+        position={[BOOK_COVER_W - 0.065, -BOOK_COVER_H / 2 + 0.065, 0]}
+      />
+      <mesh
+        geometry={coverFaceGeo}
+        position={[0, 0, BOOK_COVER_T * 0.5 + 0.0015]}
+        castShadow
+        receiveShadow
+        onClick={handleFrontClick}
+        onPointerMove={(event) => {
+          event.stopPropagation();
+          onPageHover('right');
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          onPageHover(null);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.frontTexture}
+          roughness={0.68}
+          metalness={0.08}
+          roughnessMap={roughnessMap}
+          bumpMap={bumpMap}
+          bumpScale={0.014}
+          side={THREE.FrontSide}
+        />
+      </mesh>
+      <mesh
+        geometry={coverFaceGeo}
+        position={[0, 0, -BOOK_COVER_T * 0.5 - 0.0015]}
+        castShadow
+        receiveShadow
+        onClick={handleBackClick}
+        onPointerMove={(event) => {
+          event.stopPropagation();
+          onPageHover('left');
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          onPageHover(null);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.backTexture}
+          roughness={0.68}
+          metalness={0.08}
+          roughnessMap={roughnessMap}
+          bumpMap={bumpMap}
+          bumpScale={0.014}
+          side={THREE.BackSide}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+interface PaperLeafMeshProps {
+  leaf: BookLeafRenderItem;
+  totalLeaves: number;
+  bookTurnProgressRef: MutableRefObject<number>;
+  onLeafFaceClick: BookMesh3DProps['onLeafFaceClick'];
+  onPageHover: BookMesh3DProps['onPageHover'];
+}
+
+function PaperLeafMesh({
+  leaf,
+  totalLeaves,
+  bookTurnProgressRef,
+  onLeafFaceClick,
+  onPageHover,
+}: PaperLeafMeshProps) {
+  const hingeRef = useRef<THREE.Group>(null);
+  const wasCurvedRef = useRef(false);
+
+  const { sheetGeometry, basePositions } = useMemo(() => {
+    const geometry = new THREE.PlaneGeometry(
+      BOOK_PAGE_W,
+      BOOK_PAGE_H,
+      SHEET_SEGS_X,
+      SHEET_SEGS_Y
+    );
+    geometry.translate(BOOK_PAGE_W * 0.5, 0, 0);
+    const positions = new Float32Array(
+      (geometry.attributes.position as THREE.BufferAttribute).array
+    );
+    return { sheetGeometry: geometry, basePositions: positions };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sheetGeometry.dispose();
+    };
+  }, [sheetGeometry]);
+
+  useFrame(() => {
+    const hinge = hingeRef.current;
+    if (!hinge) return;
+
+    const { localFlip, rotationY, leafZ } = computeLeafTransform(
+      leaf.leafIndex,
+      totalLeaves,
+      bookTurnProgressRef.current
+    );
+    hinge.rotation.y = rotationY;
+    hinge.position.z = leafZ;
+
+    if (localFlip > 0.0005 && localFlip < 0.9995) {
+      deformSheetGeometry(sheetGeometry, basePositions, localFlip);
+      wasCurvedRef.current = true;
+    } else if (wasCurvedRef.current) {
+      restoreFlatSheetGeometry(sheetGeometry, basePositions);
+      wasCurvedRef.current = false;
+    }
+  });
+
+  const handleFrontClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (!event.uv) return;
+    onLeafFaceClick(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
+  };
+
+  const handleBackClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (!event.uv) return;
+    onLeafFaceClick(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
+  };
+
+  return (
+    <group ref={hingeRef} position={[0, 0, 0]}>
+      <mesh
+        geometry={sheetGeometry}
+        castShadow
+        receiveShadow
+        onClick={handleFrontClick}
+        onPointerMove={(event) => {
+          event.stopPropagation();
+          onPageHover('right');
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          onPageHover(null);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.frontTexture}
+          roughness={0.88}
+          metalness={0.02}
+          side={THREE.FrontSide}
+        />
+      </mesh>
+      <mesh
+        geometry={sheetGeometry}
+        castShadow
+        receiveShadow
+        onClick={handleBackClick}
+        onPointerMove={(event) => {
+          event.stopPropagation();
+          onPageHover('left');
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          onPageHover(null);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.backTexture}
+          roughness={0.88}
+          metalness={0.02}
+          side={THREE.BackSide}
+        />
+      </mesh>
+    </group>
+  );
+}
+
 export function BookMesh3D({
-  frontCoverTexture,
-  leftPageTexture,
-  rightPageTexture,
-  turnFrontTexture,
-  turnBackTexture,
-  coverAngleRef,
-  flipStateRef,
-  isCoverOpen,
-  onCoverClick,
-  onLeftPageClick,
-  onRightPageClick,
+  leaves,
+  bookTurnProgressRef,
+  onLeafFaceClick,
   onPageHover,
 }: BookMesh3DProps) {
-  const frontHingeRef = useRef<THREE.Group>(null);
-  const turningHingeRef = useRef<THREE.Group>(null);
-  const turningFrontMeshRef = useRef<THREE.Mesh>(null);
+  const bookRootRef = useRef<THREE.Group>(null);
+  const spineGroupRef = useRef<THREE.Group>(null);
+  const ringsGroupRef = useRef<THREE.Group>(null);
+  const gutterMeshRef = useRef<THREE.Mesh>(null);
 
   const leatherPbr = useMemo(() => createLeatherPbrTextures(), []);
   const pageEdgeTex = useMemo(() => createPageEdgeTexture(), []);
@@ -90,53 +379,35 @@ export function BookMesh3D({
       BOOK_COVER_H,
       BOOK_COVER_T
     );
-    const pageBlock = new THREE.BoxGeometry(
-      BOOK_PAGE_W,
-      BOOK_PAGE_H,
-      BOOK_BLOCK_T
-    );
-    const pageFace = new THREE.PlaneGeometry(BOOK_PAGE_W, BOOK_PAGE_H);
+    coverBoard.translate(BOOK_COVER_W * 0.5, 0, 0);
+
     const coverFace = new THREE.PlaneGeometry(BOOK_COVER_W, BOOK_COVER_H);
+    coverFace.translate(BOOK_COVER_W * 0.5, 0, 0);
+
+    const cornerCap = new THREE.BoxGeometry(0.14, 0.14, BOOK_COVER_T + 0.008);
+
+    // Half-cylinder vertices sit strictly in z <= 0 so the spine never penetrates open pages.
     const spine = new THREE.CylinderGeometry(
-      BOOK_BLOCK_T + BOOK_COVER_T * 0.7,
-      BOOK_BLOCK_T + BOOK_COVER_T * 0.7,
+      0.078,
+      0.078,
       BOOK_COVER_H,
-      18,
+      20,
       1,
       false,
       Math.PI * 0.5,
       Math.PI
     );
-    const spineRib = new THREE.TorusGeometry(
-      BOOK_BLOCK_T + BOOK_COVER_T * 0.72,
-      0.011,
-      8,
-      18,
-      Math.PI
-    );
-    const cornerCap = new THREE.BoxGeometry(0.14, 0.14, BOOK_COVER_T + 0.012);
 
-    const turningSheet = new THREE.PlaneGeometry(
-      BOOK_PAGE_W,
-      BOOK_PAGE_H,
-      SHEET_SEGS_X,
-      SHEET_SEGS_Y
-    );
-    turningSheet.translate(BOOK_PAGE_W / 2, 0, 0);
-    const basePositions = new Float32Array(
-      (turningSheet.attributes.position as THREE.BufferAttribute).array
-    );
+    const bindingRing = new THREE.TorusGeometry(0.024, 0.0045, 10, 22, Math.PI);
+    const gutterCrease = new THREE.PlaneGeometry(0.05, BOOK_PAGE_H);
 
     return {
       coverBoard,
-      pageBlock,
-      pageFace,
       coverFace,
-      spine,
-      spineRib,
       cornerCap,
-      turningSheet,
-      basePositions,
+      spine,
+      bindingRing,
+      gutterCrease,
     };
   }, []);
 
@@ -154,282 +425,132 @@ export function BookMesh3D({
       roughness: 0.28,
       metalness: 0.86,
     });
-    const pageEdgeMat = new THREE.MeshStandardMaterial({
-      map: pageEdgeTex,
-      roughness: 0.9,
-      metalness: 0.02,
+    const gutterMat = new THREE.MeshBasicMaterial({
+      color: '#1A1512',
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
     });
 
     return {
       leatherMat,
       brassMat,
-      pageEdgeMat,
+      gutterMat,
     };
-  }, [leatherPbr, pageEdgeTex]);
+  }, [leatherPbr]);
 
   useEffect(() => {
     return () => {
       leatherPbr.dispose();
       pageEdgeTex.dispose();
       geometries.coverBoard.dispose();
-      geometries.pageBlock.dispose();
-      geometries.pageFace.dispose();
       geometries.coverFace.dispose();
-      geometries.spine.dispose();
-      geometries.spineRib.dispose();
       geometries.cornerCap.dispose();
-      geometries.turningSheet.dispose();
+      geometries.spine.dispose();
+      geometries.bindingRing.dispose();
+      geometries.gutterCrease.dispose();
       sharedMaterials.leatherMat.dispose();
       sharedMaterials.brassMat.dispose();
-      sharedMaterials.pageEdgeMat.dispose();
+      sharedMaterials.gutterMat.dispose();
     };
   }, [leatherPbr, pageEdgeTex, geometries, sharedMaterials]);
 
   useFrame(() => {
-    if (frontHingeRef.current) {
-      frontHingeRef.current.rotation.y = coverAngleRef.current;
+    const totalLeaves = leaves.length;
+    const progress = bookTurnProgressRef.current;
+
+    if (bookRootRef.current) {
+      bookRootRef.current.position.x = computeBookCenterX(progress, totalLeaves);
     }
 
-    const flip = flipStateRef.current;
-    const hinge = turningHingeRef.current;
-    const frontMesh = turningFrontMeshRef.current;
-    if (!hinge || !frontMesh) return;
-
-    if (!flip.active) {
-      hinge.visible = false;
-      return;
-    }
-
-    hinge.visible = true;
-    const p = THREE.MathUtils.clamp(flip.progress, 0, 1);
-    hinge.rotation.y = -p * Math.PI * 0.96;
-    deformTurningSheetGeometry(
-      frontMesh.geometry,
-      geometries.basePositions,
-      p
+    const openness = THREE.MathUtils.smoothstep(
+      Math.min(progress, totalLeaves - progress),
+      0.2,
+      0.85
     );
+
+    if (spineGroupRef.current) {
+      const baseClosedSpineZ = -COVER_EXTRA_GAP - BOOK_COVER_T * 0.5 - 0.014;
+      spineGroupRef.current.position.z = baseClosedSpineZ - openness * 0.085;
+    }
+
+    if (ringsGroupRef.current) {
+      ringsGroupRef.current.visible = openness > 0.15;
+      ringsGroupRef.current.position.z =
+        Math.max(0, (totalLeaves - 1) * LEAF_Z_STEP * 0.45) - 0.008;
+    }
+
+    if (gutterMeshRef.current) {
+      gutterMeshRef.current.visible = openness > 0.15;
+      gutterMeshRef.current.position.z = -0.004;
+    }
   });
 
-  const handleRightClick = (event: ThreeEvent<MouseEvent>) => {
-    event.stopPropagation();
-    if (!isCoverOpen || !event.uv) return;
-    onRightPageClick(event.uv.x, event.uv.y);
-  };
-
-  const handleLeftClick = (event: ThreeEvent<MouseEvent>) => {
-    event.stopPropagation();
-    if (!isCoverOpen || !event.uv) return;
-    onLeftPageClick(event.uv.x, event.uv.y);
-  };
-
-  const spineRibOffsets = [-0.88, -0.3, 0.3, 0.88];
+  const totalLeaves = leaves.length;
 
   return (
-    <group name="wishlist-book-root">
-      {/* 3D Rounded Leather Spine at x = 0 */}
-      <mesh
-        geometry={geometries.spine}
-        material={sharedMaterials.leatherMat}
-        position={[0, 0, 0]}
-        rotation={[0, -Math.PI * 0.5, 0]}
-        castShadow
-        receiveShadow
-      />
-      {spineRibOffsets.map((yPos) => (
-        <mesh
-          key={yPos}
-          geometry={geometries.spineRib}
-          material={sharedMaterials.leatherMat}
-          position={[0, yPos, 0]}
-          rotation={[Math.PI * 0.5, 0, Math.PI * 0.5]}
-          castShadow
-        />
-      ))}
-
-      {/* Back Hardcover Board + Right Stacked Paper Block */}
-      <group position={[0, 0, -BOOK_BLOCK_T * 0.5]}>
-        <mesh
-          geometry={geometries.coverBoard}
-          material={sharedMaterials.leatherMat}
-          position={[BOOK_COVER_W / 2, 0, -BOOK_COVER_T / 2]}
-          castShadow
-          receiveShadow
-        />
-        <mesh
-          geometry={geometries.cornerCap}
-          material={sharedMaterials.brassMat}
-          position={[
-            BOOK_COVER_W - 0.065,
-            BOOK_COVER_H / 2 - 0.065,
-            -BOOK_COVER_T / 2,
-          ]}
-        />
-        <mesh
-          geometry={geometries.cornerCap}
-          material={sharedMaterials.brassMat}
-          position={[
-            BOOK_COVER_W - 0.065,
-            -BOOK_COVER_H / 2 + 0.065,
-            -BOOK_COVER_T / 2,
-          ]}
-        />
-
-        <mesh
-          geometry={geometries.pageBlock}
-          material={sharedMaterials.pageEdgeMat}
-          position={[BOOK_PAGE_W / 2 + 0.02, 0, BOOK_BLOCK_T / 2]}
-          castShadow
-          receiveShadow
-        />
-        <mesh
-          geometry={geometries.pageFace}
-          position={[BOOK_PAGE_W / 2 + 0.02, 0, BOOK_BLOCK_T + 0.003]}
-          receiveShadow
-          onClick={handleRightClick}
-          onPointerMove={(event) => {
-            event.stopPropagation();
-            if (isCoverOpen) onPageHover('right');
-          }}
-          onPointerOut={(event) => {
-            event.stopPropagation();
-            onPageHover(null);
-          }}
-        >
-          <meshStandardMaterial
-            map={rightPageTexture}
-            roughness={0.88}
-            metalness={0.02}
-          />
-        </mesh>
-      </group>
-
-      {/* Subdivided Turning Sheet Mesh (Deforms in 3D during page flip) */}
+    <group ref={bookRootRef} name="wishlist-book-root">
+      {/* Recessed Rear Leather Spine (always at negative Z behind the paper block) */}
       <group
-        ref={turningHingeRef}
-        visible={false}
-        position={[0.02, 0, BOOK_BLOCK_T * 0.5 + 0.012]}
+        ref={spineGroupRef}
+        position={[0, 0, -COVER_EXTRA_GAP - BOOK_COVER_T * 0.5 - 0.014]}
       >
         <mesh
-          ref={turningFrontMeshRef}
-          geometry={geometries.turningSheet}
+          geometry={geometries.spine}
+          material={sharedMaterials.leatherMat}
           castShadow
           receiveShadow
-        >
-          <meshStandardMaterial
-            map={turnFrontTexture}
-            roughness={0.88}
-            metalness={0.02}
-            side={THREE.FrontSide}
-          />
-        </mesh>
-        <mesh
-          geometry={geometries.turningSheet}
-          castShadow
-          receiveShadow
-        >
-          <meshStandardMaterial
-            map={turnBackTexture}
-            roughness={0.88}
-            metalness={0.02}
-            side={THREE.BackSide}
-          />
-        </mesh>
+        />
       </group>
 
-      {/* Front Cover Hinge + Left Page Block (Rotates 0 -> -0.96*PI around Spine) */}
-      <group ref={frontHingeRef} position={[0, 0, BOOK_BLOCK_T * 0.5]}>
-        <mesh
-          geometry={geometries.coverBoard}
-          material={sharedMaterials.leatherMat}
-          position={[BOOK_COVER_W / 2, 0, BOOK_BLOCK_T + BOOK_COVER_T / 2]}
-          castShadow
-          receiveShadow
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!isCoverOpen) onCoverClick();
-          }}
-        />
+      {/* Subtle Open Center Gutter Crease & 4 Neat Binding Rings */}
+      <mesh
+        ref={gutterMeshRef}
+        geometry={geometries.gutterCrease}
+        material={sharedMaterials.gutterMat}
+        visible={false}
+      />
+      <group ref={ringsGroupRef} visible={false}>
+        {SPINE_RIB_OFFSETS.map((yPos) => (
+          <mesh
+            key={yPos}
+            geometry={geometries.bindingRing}
+            material={sharedMaterials.brassMat}
+            position={[0, yPos, 0]}
+            rotation={[Math.PI * 0.5, 0, 0]}
+          />
+        ))}
+      </group>
 
-        <mesh
-          geometry={geometries.coverFace}
-          position={[
-            BOOK_COVER_W / 2,
-            0,
-            BOOK_BLOCK_T + BOOK_COVER_T + 0.003,
-          ]}
-          castShadow
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!isCoverOpen) onCoverClick();
-          }}
-          onPointerOver={(event) => {
-            event.stopPropagation();
-            if (!isCoverOpen) document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={(event) => {
-            event.stopPropagation();
-            if (!isCoverOpen) document.body.style.cursor = 'auto';
-          }}
-        >
-          <meshStandardMaterial
-            map={frontCoverTexture}
-            roughness={0.66}
-            metalness={0.1}
+      {/* Physical Multi-Leaf Stack */}
+      {leaves.map((leaf) =>
+        leaf.isFrontCover || leaf.isBackCover ? (
+          <CoverLeafMesh
+            key={leaf.leafIndex}
+            leaf={leaf}
+            totalLeaves={totalLeaves}
+            bookTurnProgressRef={bookTurnProgressRef}
+            coverBoardGeo={geometries.coverBoard}
+            coverFaceGeo={geometries.coverFace}
+            cornerCapGeo={geometries.cornerCap}
+            leatherMat={sharedMaterials.leatherMat}
+            brassMat={sharedMaterials.brassMat}
             roughnessMap={leatherPbr.roughnessMap}
             bumpMap={leatherPbr.bumpMap}
-            bumpScale={0.014}
+            onLeafFaceClick={onLeafFaceClick}
+            onPageHover={onPageHover}
           />
-        </mesh>
-
-        <mesh
-          geometry={geometries.cornerCap}
-          material={sharedMaterials.brassMat}
-          position={[
-            BOOK_COVER_W - 0.065,
-            BOOK_COVER_H / 2 - 0.065,
-            BOOK_BLOCK_T + BOOK_COVER_T / 2,
-          ]}
-        />
-        <mesh
-          geometry={geometries.cornerCap}
-          material={sharedMaterials.brassMat}
-          position={[
-            BOOK_COVER_W - 0.065,
-            -BOOK_COVER_H / 2 + 0.065,
-            BOOK_BLOCK_T + BOOK_COVER_T / 2,
-          ]}
-        />
-
-        <mesh
-          geometry={geometries.pageBlock}
-          material={sharedMaterials.pageEdgeMat}
-          position={[BOOK_PAGE_W / 2 + 0.02, 0, BOOK_BLOCK_T * 0.5]}
-          castShadow
-          receiveShadow
-        />
-
-        <mesh
-          geometry={geometries.pageFace}
-          position={[BOOK_PAGE_W / 2 + 0.02, 0, -0.003]}
-          rotation={[0, Math.PI, 0]}
-          receiveShadow
-          onClick={handleLeftClick}
-          onPointerMove={(event) => {
-            event.stopPropagation();
-            if (isCoverOpen) onPageHover('left');
-          }}
-          onPointerOut={(event) => {
-            event.stopPropagation();
-            onPageHover(null);
-          }}
-        >
-          <meshStandardMaterial
-            map={leftPageTexture}
-            roughness={0.88}
-            metalness={0.02}
+        ) : (
+          <PaperLeafMesh
+            key={leaf.leafIndex}
+            leaf={leaf}
+            totalLeaves={totalLeaves}
+            bookTurnProgressRef={bookTurnProgressRef}
+            onLeafFaceClick={onLeafFaceClick}
+            onPageHover={onPageHover}
           />
-        </mesh>
-      </group>
+        )
+      )}
     </group>
   );
 }

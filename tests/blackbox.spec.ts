@@ -1010,7 +1010,7 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
   test('TC-18: Mobile Pure Touch Vertical Scroll', async ({ browser }) => {
     test.setTimeout(120_000);
     const mobileContext = await browser.newContext({
-      viewport: { width: 390, height: 844 },
+      viewport: { width: 844, height: 390 },
       hasTouch: true,
       isMobile: true,
     });
@@ -1022,6 +1022,10 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       await page.goto('/', { waitUntil: 'load' });
       const box = await getCanvasBox(page);
       const hud = getHud(page);
+      await expect(page.locator('[data-landscape-guard]')).toHaveAttribute(
+        'data-landscape-guard',
+        'hidden'
+      );
 
       const initialProgress = Number(
         await hud.getAttribute('data-exterior-progress')
@@ -1030,12 +1034,12 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
       const cdp = await mobileContext.newCDPSession(page);
       const centerX = Math.round(box.x + box.width * 0.5);
-      const startY = Math.round(box.y + box.height * 0.72);
-      const endY = Math.round(box.y + box.height * 0.18);
+      const startY = Math.round(box.y + box.height * 0.8);
+      const endY = Math.round(box.y + box.height * 0.14);
       const steps = 12;
 
-      // Two upward finger swipes to drive smooth forward movement along the exterior rail
-      for (let swipe = 0; swipe < 2; swipe++) {
+      // Three upward finger swipes in landscape to drive smooth forward movement along the exterior rail
+      for (let swipe = 0; swipe < 3; swipe++) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
           touchPoints: [{ x: centerX, y: startY }],
@@ -1225,11 +1229,13 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     expect(manifestRes.status()).toBe(200);
     const manifestJson = (await manifestRes.json()) as {
       display?: string;
+      orientation?: string;
       short_name?: string;
       start_url?: string;
       icons?: Array<{ src?: string }>;
     };
     expect(manifestJson.display).toBe('standalone');
+    expect(manifestJson.orientation).toBe('landscape');
     expect(manifestJson.short_name).toBe('Our Story');
     expect(manifestJson.start_url).toBe('/');
     expect(
@@ -1241,7 +1247,7 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     assertNoRuntimeErrors(pageErrors);
 
     const mobileContext = await browser.newContext({
-      viewport: { width: 390, height: 844 },
+      viewport: { width: 844, height: 390 },
       hasTouch: true,
       isMobile: true,
     });
@@ -1252,7 +1258,11 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
       await mobilePage.goto('/', { waitUntil: 'load' });
       const box = await getCanvasBox(mobilePage);
-      expect(box.height).toBeGreaterThanOrEqual(800);
+      expect(box.width).toBeGreaterThanOrEqual(800);
+      expect(box.height).toBeGreaterThanOrEqual(370);
+      await expect(
+        mobilePage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
 
       const overflowCheck = await mobilePage.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
@@ -1593,7 +1603,7 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     ).toBeVisible();
 
     const mobileContext = await browser.newContext({
-      viewport: { width: 390, height: 844 },
+      viewport: { width: 844, height: 390 },
       hasTouch: true,
       isMobile: true,
     });
@@ -1604,7 +1614,11 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
       await mobilePage.goto('/', { waitUntil: 'load' });
       const mobileBox = await getCanvasBox(mobilePage);
-      expect(mobileBox.height).toBeGreaterThanOrEqual(800);
+      expect(mobileBox.width).toBeGreaterThanOrEqual(800);
+      expect(mobileBox.height).toBeGreaterThanOrEqual(370);
+      await expect(
+        mobilePage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
 
       const mobileHud = getHud(mobilePage);
       const initialProgress = Number(
@@ -1613,10 +1627,10 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
       const cdp = await mobileContext.newCDPSession(mobilePage);
       const centerX = Math.round(mobileBox.x + mobileBox.width * 0.5);
-      const startY = Math.round(mobileBox.y + mobileBox.height * 0.72);
-      const endY = Math.round(mobileBox.y + mobileBox.height * 0.18);
+      const startY = Math.round(mobileBox.y + mobileBox.height * 0.8);
+      const endY = Math.round(mobileBox.y + mobileBox.height * 0.14);
 
-      for (let swipe = 0; swipe < 2; swipe++) {
+      for (let swipe = 0; swipe < 3; swipe++) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
           touchPoints: [{ x: centerX, y: startY }],
@@ -1642,6 +1656,318 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       );
       expect(afterProgress).toBeGreaterThan(initialProgress + 0.03);
 
+      const mobileOverflow = await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(mobileOverflow).toBe(true);
+      assertNoRuntimeErrors(mobileErrors);
+    } finally {
+      await mobileContext.close();
+    }
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-28: Mobile Landscape Lock Guard & Landscape Manifest', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const pageErrors = attachErrorCollectors(page);
+
+    const manifestRes = await page.request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifestJson = (await manifestRes.json()) as {
+      orientation?: string;
+      display?: string;
+    };
+    expect(manifestJson.orientation).toBe('landscape');
+    expect(manifestJson.display).toBe('standalone');
+    assertNoRuntimeErrors(pageErrors);
+
+    const portraitContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const portraitPage = await portraitContext.newPage();
+      const portraitErrors = attachErrorCollectors(portraitPage);
+
+      await portraitPage.goto('/', { waitUntil: 'load' });
+      const guard = portraitPage.locator('[data-landscape-guard]');
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'visible');
+      await expect(
+        portraitPage.getByText('ROTATE DEVICE TO LANDSCAPE', { exact: true })
+      ).toBeVisible();
+      await expect(
+        portraitPage.getByText('OUR STORY IS BEST EXPERIENCED HORIZONTALLY', {
+          exact: true,
+        })
+      ).toBeVisible();
+      await expect(
+        portraitPage.getByRole('button', {
+          name: /ENTER LANDSCAPE FULLSCREEN/i,
+        })
+      ).toBeVisible();
+
+      assertNoRuntimeErrors(portraitErrors);
+    } finally {
+      await portraitContext.close();
+    }
+
+    const landscapeContext = await browser.newContext({
+      viewport: { width: 844, height: 390 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const landscapePage = await landscapeContext.newPage();
+      const landscapeErrors = attachErrorCollectors(landscapePage);
+
+      await landscapePage.goto('/', { waitUntil: 'load' });
+      await expect(
+        landscapePage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
+
+      const box = await getCanvasBox(landscapePage);
+      expect(box.width).toBeGreaterThanOrEqual(800);
+      expect(box.height).toBeGreaterThanOrEqual(370);
+
+      const fitsLandscape = await landscapePage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsLandscape).toBe(true);
+
+      const hud = getHud(landscapePage);
+      const initialProgress = Number(
+        await hud.getAttribute('data-exterior-progress')
+      );
+
+      const cdp = await landscapeContext.newCDPSession(landscapePage);
+      const centerX = Math.round(box.x + box.width * 0.5);
+      const startY = Math.round(box.y + box.height * 0.8);
+      const endY = Math.round(box.y + box.height * 0.14);
+
+      for (let swipe = 0; swipe < 3; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: centerX, y: startY }],
+        });
+        for (let s = 1; s <= 12; s++) {
+          const y = Math.round(startY + ((endY - startY) * s) / 12);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: centerX, y }],
+          });
+          await landscapePage.waitForTimeout(18);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await landscapePage.waitForTimeout(220);
+      }
+      await landscapePage.waitForTimeout(550);
+
+      const afterProgress = Number(
+        await hud.getAttribute('data-exterior-progress')
+      );
+      expect(afterProgress).toBeGreaterThan(initialProgress + 0.08);
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+      assertNoRuntimeErrors(landscapeErrors);
+    } finally {
+      await landscapeContext.close();
+    }
+  });
+
+  test('TC-29: Legacy Future Wishlist Portal Removed', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors = attachErrorCollectors(page);
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await expect(page.getByText(/THE FUTURE WISHLIST/i)).toHaveCount(0);
+    await expect(page.getByText(/NEXT PAVILION/i)).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+
+    await scrollExteriorToHub(page);
+    await enterWingFromHub(page, 'wing-b-sample');
+
+    const hud = getHud(page);
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    const progressBar = page.getByRole('progressbar', {
+      name: /Progres perjalanan ruangan/i,
+    });
+
+    for (let step = 0; step < 10; step++) {
+      await page.mouse.wheel(0, 220);
+      await page.waitForTimeout(110);
+      const progress = Number(await progressBar.getAttribute('aria-valuenow'));
+      if (progress >= 95) break;
+    }
+
+    const finalProgress = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(finalProgress).toBeGreaterThanOrEqual(95);
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    await expect(page.getByText(/THE FUTURE WISHLIST/i)).toHaveCount(0);
+    await expect(page.getByText(/NEXT PAVILION/i)).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-30: Zero Regression Full 30/30 Suite', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+
+    // 1. Strict private protection on wishlist endpoints
+    const getWishlist = await page.request.get('/api/wishlist');
+    expect(getWishlist.status()).toBe(401);
+    const postWishlist = await page.request.post('/api/wishlist', {
+      data: { title: 'Unauthorized check' },
+    });
+    expect(postWishlist.status()).toBe(401);
+    const patchWishlist = await page.request.patch(
+      '/api/wishlist/nonexistent',
+      { data: { status: 'unlocked' } }
+    );
+    expect(patchWishlist.status()).toBe(401);
+    const deleteWishlist = await page.request.delete(
+      '/api/wishlist/nonexistent'
+    );
+    expect(deleteWishlist.status()).toBe(401);
+
+    // 2. Legacy /wishlist redirects to /
+    await page.goto('/wishlist', { waitUntil: 'load' });
+    await expect(page).toHaveURL(/\/$/);
+    await getCanvasBox(page);
+
+    // 3. Public isolation and legacy portal removal
+    await expect(
+      page.getByRole('button', { name: /CURATOR STUDIO/i })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /Open Wishlist Ledger/i })
+    ).toHaveCount(0);
+    await expect(page.locator('a[href="/wishlist"]')).toHaveCount(0);
+    await expect(page.getByText(/THE FUTURE WISHLIST/i)).toHaveCount(0);
+    await expect(page.getByText(/NEXT PAVILION/i)).toHaveCount(0);
+
+    // 4. WebGL context loss guard, collision integrity, pre-render, and culling
+    await page.locator('canvas').evaluate((canvas) => {
+      (
+        window as unknown as { __lostCount30?: number }
+      ).__lostCount30 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (
+          window as unknown as { __lostCount30?: number }
+        ).__lostCount30 =
+          ((window as unknown as { __lostCount30?: number }).__lostCount30 ??
+            0) + 1;
+      });
+    });
+
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await hoverAndClickCanvasPoint(page, WING_A_ROW_CANDIDATES);
+
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('room');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await page.waitForTimeout(2000);
+    const visibleZones = (
+      (await hud.getAttribute('data-visible-zones')) ?? ''
+    )
+      .split(',')
+      .filter(Boolean);
+    expect(visibleZones).toContain('wing-a-sample');
+    expect(visibleZones).not.toContain('wing-b-sample');
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount30?: number }).__lostCount30 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    // 5. /curator route sanity
+    await page.goto('/curator', { waitUntil: 'load' });
+    await expect(
+      page.getByRole('heading', { name: 'CURATOR ACCESS' })
+    ).toBeVisible();
+    const curatorFits = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    );
+    expect(curatorFits).toBe(true);
+
+    // 6. Mobile landscape guard hidden + touch scroll
+    const mobileContext = await browser.newContext({
+      viewport: { width: 844, height: 390 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    try {
+      const mobilePage = await mobileContext.newPage();
+      const mobileErrors = attachErrorCollectors(mobilePage);
+
+      await mobilePage.goto('/', { waitUntil: 'load' });
+      await expect(
+        mobilePage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
+
+      const mobileBox = await getCanvasBox(mobilePage);
+      const mobileHud = getHud(mobilePage);
+      const initialProgress = Number(
+        await mobileHud.getAttribute('data-exterior-progress')
+      );
+
+      const cdp = await mobileContext.newCDPSession(mobilePage);
+      const centerX = Math.round(mobileBox.x + mobileBox.width * 0.5);
+      const startY = Math.round(mobileBox.y + mobileBox.height * 0.8);
+      const endY = Math.round(mobileBox.y + mobileBox.height * 0.14);
+
+      for (let swipe = 0; swipe < 3; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: centerX, y: startY }],
+        });
+        for (let s = 1; s <= 12; s++) {
+          const y = Math.round(startY + ((endY - startY) * s) / 12);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: centerX, y }],
+          });
+          await mobilePage.waitForTimeout(18);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await mobilePage.waitForTimeout(220);
+      }
+      await mobilePage.waitForTimeout(550);
+
+      const afterProgress = Number(
+        await mobileHud.getAttribute('data-exterior-progress')
+      );
+      expect(afterProgress).toBeGreaterThan(initialProgress + 0.03);
       const mobileOverflow = await mobilePage.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth
       );

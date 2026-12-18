@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import type { WishlistItem } from '@/data/wishlist.config';
+import {
+  BOOK_PAGE_TEX_HEIGHT,
+  BOOK_PAGE_TEX_WIDTH,
+  BOOK_TEXT_LEFT_X,
+  LINES_PER_PAGE,
+  getBookLineFont,
+  getLineBandYNorm,
+  getLineRuleY,
+  type BookLineRole,
+  type BookPageModel,
+  type TextWidthMeasurer,
+} from '@/lib/bookPagination';
 
-export const PAGE_TEX_WIDTH = 1024;
-export const PAGE_TEX_HEIGHT = 1360;
-export const ENTRIES_PER_PAGE = 3;
-
-const FIRST_RULE_Y = 176;
-const LINE_STEP = 56;
-const LAST_RULE_Y = 1240;
-
-const SLOT_START_Y = 192;
-const SLOT_HEIGHT = 340;
+export const PAGE_TEX_WIDTH = BOOK_PAGE_TEX_WIDTH;
+export const PAGE_TEX_HEIGHT = BOOK_PAGE_TEX_HEIGHT;
 
 export interface BookFontSet {
   serif: string;
@@ -25,14 +29,11 @@ export interface LeatherPbrTextures {
   dispose: () => void;
 }
 
-export interface CreatePageTextureOptions {
-  side: 'left' | 'right';
-  pageNumber: number;
-  items: readonly WishlistItem[];
+export interface RenderBookPageOptions {
   fonts: BookFontSet;
-  isWritingBlank?: boolean;
   isLoading?: boolean;
   pendingDeleteId?: string | null;
+  mirrored?: boolean;
 }
 
 export type PageHitResult =
@@ -96,8 +97,8 @@ export async function waitForBookFonts(): Promise<BookFontSet> {
     await Promise.allSettled([
       document.fonts.load(`500 64px ${fonts.serif}`, 'Our Story'),
       document.fonts.load(`400 56px ${fonts.calligraphy}`, 'Mulo & Windy'),
-      document.fonts.load(`600 42px ${fonts.handwriting}`, 'Mulo & Windy'),
-      document.fonts.load(`400 32px ${fonts.handwriting}`, 'Archive note'),
+      document.fonts.load(`600 42px ${fonts.handwriting}`, 'Our Wishlist'),
+      document.fonts.load(`400 34px ${fonts.handwriting}`, 'Archive note'),
     ]);
   } catch {
     // Fallback safely to resolved font families if document.fonts.load rejects.
@@ -106,17 +107,164 @@ export async function waitForBookFonts(): Promise<BookFontSet> {
   return resolveBookFonts();
 }
 
+export function createBookTextMeasurer(): TextWidthMeasurer {
+  let ctx: CanvasRenderingContext2D | null = null;
+
+  return (text: string, font: string): number => {
+    if (typeof document === 'undefined') {
+      const sizeMatch = /(\d+(?:\.\d+)?)px/.exec(font);
+      const px = sizeMatch ? Number(sizeMatch[1]) : 34;
+      return text.length * px * 0.48;
+    }
+
+    if (!ctx) {
+      const canvas = document.createElement('canvas');
+      ctx = canvas.getContext('2d');
+    }
+
+    if (!ctx) {
+      return text.length * 16;
+    }
+
+    ctx.font = font;
+    return ctx.measureText(text).width;
+  };
+}
+
 function configureColorTexture(
   canvas: HTMLCanvasElement,
-  anisotropy = 8
+  anisotropy = 8,
+  mirrored = false
 ): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = anisotropy;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  if (mirrored) {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.repeat.set(-1, 1);
+    texture.offset.set(1, 0);
+  }
   texture.needsUpdate = true;
   return texture;
+}
+
+function createSeededRandom(initialSeed: number): () => number {
+  let seed = Math.max(1, initialSeed >>> 0);
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function hashString(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function paintLeatherBase(
+  ctx: CanvasRenderingContext2D,
+  seedValue: number,
+  spineEdge: 'left' | 'right'
+): void {
+  const bgGrad = ctx.createLinearGradient(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
+  bgGrad.addColorStop(0, '#261A14');
+  bgGrad.addColorStop(0.5, '#1D130F');
+  bgGrad.addColorStop(1, '#150D0A');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
+
+  const rand = createSeededRandom(seedValue);
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * PAGE_TEX_WIDTH;
+    const y = rand() * PAGE_TEX_HEIGHT;
+    const r = 0.8 + rand() * 1.8;
+    ctx.fillStyle =
+      rand() > 0.5 ? 'rgba(255, 236, 210, 0.025)' : 'rgba(0, 0, 0, 0.14)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (spineEdge === 'left') {
+    const spineShadow = ctx.createLinearGradient(0, 0, 88, 0);
+    spineShadow.addColorStop(0, 'rgba(8, 5, 4, 0.72)');
+    spineShadow.addColorStop(0.45, 'rgba(38, 26, 20, 0.2)');
+    spineShadow.addColorStop(0.75, 'rgba(8, 5, 4, 0.42)');
+    spineShadow.addColorStop(1, 'rgba(8, 5, 4, 0)');
+    ctx.fillStyle = spineShadow;
+    ctx.fillRect(0, 0, 88, PAGE_TEX_HEIGHT);
+  } else {
+    const spineShadow = ctx.createLinearGradient(
+      PAGE_TEX_WIDTH - 88,
+      0,
+      PAGE_TEX_WIDTH,
+      0
+    );
+    spineShadow.addColorStop(0, 'rgba(8, 5, 4, 0)');
+    spineShadow.addColorStop(0.25, 'rgba(8, 5, 4, 0.42)');
+    spineShadow.addColorStop(0.55, 'rgba(38, 26, 20, 0.2)');
+    spineShadow.addColorStop(1, 'rgba(8, 5, 4, 0.72)');
+    ctx.fillStyle = spineShadow;
+    ctx.fillRect(PAGE_TEX_WIDTH - 88, 0, 88, PAGE_TEX_HEIGHT);
+  }
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(200, 169, 126, 0.34)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  ctx.strokeRect(56, 54, PAGE_TEX_WIDTH - 108, PAGE_TEX_HEIGHT - 108);
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(166, 138, 100, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(72, 70, PAGE_TEX_WIDTH - 140, PAGE_TEX_HEIGHT - 140);
+}
+
+function paintCottonPaperBase(
+  ctx: CanvasRenderingContext2D,
+  side: 'left' | 'right',
+  seedValue: number
+): void {
+  ctx.fillStyle = '#F4F2EE';
+  ctx.fillRect(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
+
+  const rand = createSeededRandom(seedValue);
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * PAGE_TEX_WIDTH;
+    const y = rand() * PAGE_TEX_HEIGHT;
+    ctx.fillStyle =
+      rand() > 0.5
+        ? 'rgba(166, 138, 100, 0.035)'
+        : 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  if (side === 'left') {
+    const gutter = ctx.createLinearGradient(
+      PAGE_TEX_WIDTH - 110,
+      0,
+      PAGE_TEX_WIDTH,
+      0
+    );
+    gutter.addColorStop(0, 'rgba(23, 15, 12, 0)');
+    gutter.addColorStop(0.7, 'rgba(23, 15, 12, 0.08)');
+    gutter.addColorStop(1, 'rgba(23, 15, 12, 0.26)');
+    ctx.fillStyle = gutter;
+    ctx.fillRect(PAGE_TEX_WIDTH - 110, 0, 110, PAGE_TEX_HEIGHT);
+  } else {
+    const gutter = ctx.createLinearGradient(0, 0, 110, 0);
+    gutter.addColorStop(0, 'rgba(23, 15, 12, 0.26)');
+    gutter.addColorStop(0.3, 'rgba(23, 15, 12, 0.08)');
+    gutter.addColorStop(1, 'rgba(23, 15, 12, 0)');
+    ctx.fillStyle = gutter;
+    ctx.fillRect(0, 0, 110, PAGE_TEX_HEIGHT);
+  }
 }
 
 export function createLeatherPbrTextures(): LeatherPbrTextures {
@@ -137,12 +285,7 @@ export function createLeatherPbrTextures(): LeatherPbrTextures {
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
 
-    // Deterministic micro-pebble grain for leather PBR
-    let seed = 1337;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
+    const rand = createSeededRandom(1337);
 
     for (let i = 0; i < 6500; i++) {
       const x = rand() * size;
@@ -165,7 +308,6 @@ export function createLeatherPbrTextures(): LeatherPbrTextures {
       bCtx.fill();
     }
 
-    // Subtle organic hide creases
     bCtx.strokeStyle = 'rgba(55, 55, 55, 0.16)';
     bCtx.lineWidth = 1.2;
     for (let i = 0; i < 42; i++) {
@@ -218,7 +360,10 @@ export function createPageEdgeTexture(): THREE.CanvasTexture {
     ctx.fillRect(0, 0, 256, 256);
 
     for (let i = 0; i < 256; i += 3) {
-      const shade = i % 6 === 0 ? 'rgba(65, 52, 38, 0.14)' : 'rgba(255, 252, 245, 0.28)';
+      const shade =
+        i % 6 === 0
+          ? 'rgba(65, 52, 38, 0.14)'
+          : 'rgba(255, 252, 245, 0.28)';
       ctx.fillStyle = shade;
       ctx.fillRect(0, i, 256, 1);
     }
@@ -248,7 +393,6 @@ export function createFeatherVaneTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, width, height);
 
-    // Soft organic plume silhouette with small natural vane notches
     const plumeGrad = ctx.createLinearGradient(40, 20, 210, 440);
     plumeGrad.addColorStop(0, '#F5EFE3');
     plumeGrad.addColorStop(0.45, '#EAE0CF');
@@ -271,7 +415,6 @@ export function createFeatherVaneTexture(): THREE.CanvasTexture {
     ctx.fillStyle = plumeGrad;
     ctx.fill();
 
-    // Subtle tonal shading across right vane half
     ctx.clip();
     const halfShade = ctx.createLinearGradient(126, 0, 215, 0);
     halfShade.addColorStop(0, 'rgba(166, 138, 100, 0.06)');
@@ -279,7 +422,6 @@ export function createFeatherVaneTexture(): THREE.CanvasTexture {
     ctx.fillStyle = halfShade;
     ctx.fillRect(126, 0, 130, height);
 
-    // Delicate feather barb lines fanning from central rachis
     ctx.strokeStyle = 'rgba(145, 118, 82, 0.42)';
     ctx.lineWidth = 1.4;
     for (let y = 46; y <= 410; y += 16) {
@@ -296,7 +438,6 @@ export function createFeatherVaneTexture(): THREE.CanvasTexture {
     }
     ctx.restore();
 
-    // Central rachis highlight
     ctx.strokeStyle = '#F7F2E8';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
@@ -309,65 +450,21 @@ export function createFeatherVaneTexture(): THREE.CanvasTexture {
   return configureColorTexture(canvas, 4);
 }
 
-export function createFrontCoverTexture(fonts: BookFontSet): THREE.CanvasTexture {
+export function createFrontCoverTexture(
+  fonts: BookFontSet,
+  mirrored = false
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = PAGE_TEX_WIDTH;
   canvas.height = PAGE_TEX_HEIGHT;
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    // Deep espresso leather gradient
-    const bgGrad = ctx.createLinearGradient(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
-    bgGrad.addColorStop(0, '#261A14');
-    bgGrad.addColorStop(0.5, '#1D130F');
-    bgGrad.addColorStop(1, '#150D0A');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
+    paintLeatherBase(ctx, 4242, 'left');
 
-    // Subtle micro-grain leather texture baked into diffuse albedo
-    let seed = 4242;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 4200; i++) {
-      const x = rand() * PAGE_TEX_WIDTH;
-      const y = rand() * PAGE_TEX_HEIGHT;
-      const r = 0.8 + rand() * 1.8;
-      ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(255, 236, 210, 0.025)' : 'rgba(0, 0, 0, 0.14)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Left spine crease shadow
-    const spineShadow = ctx.createLinearGradient(0, 0, 88, 0);
-    spineShadow.addColorStop(0, 'rgba(8, 5, 4, 0.72)');
-    spineShadow.addColorStop(0.45, 'rgba(38, 26, 20, 0.2)');
-    spineShadow.addColorStop(0.75, 'rgba(8, 5, 4, 0.42)');
-    spineShadow.addColorStop(1, 'rgba(8, 5, 4, 0)');
-    ctx.fillStyle = spineShadow;
-    ctx.fillRect(0, 0, 88, PAGE_TEX_HEIGHT);
-
-    // Subtle recessed stitched border
-    ctx.save();
-    ctx.strokeStyle = 'rgba(200, 169, 126, 0.34)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
-    ctx.strokeRect(56, 54, PAGE_TEX_WIDTH - 108, PAGE_TEX_HEIGHT - 108);
-    ctx.restore();
-
-    // Inner hairline brass blind-deboss frame
-    ctx.strokeStyle = 'rgba(166, 138, 100, 0.22)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(72, 70, PAGE_TEX_WIDTH - 140, PAGE_TEX_HEIGHT - 140);
-
-    // Center X shifted slightly right of spine crease
     const centerX = PAGE_TEX_WIDTH * 0.52;
     const titleY = PAGE_TEX_HEIGHT * 0.43;
 
-    // Brass foil embossed "Our Story" (ONLY title + subtitle allowed on cover)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -387,7 +484,6 @@ export function createFrontCoverTexture(fonts: BookFontSet): THREE.CanvasTexture
     ctx.fillStyle = titleFoil;
     ctx.fillText('Our Story', centerX, titleY);
 
-    // Minimal brass hairline divider with diamond
     const dividerY = titleY + 86;
     ctx.strokeStyle = 'rgba(200, 169, 126, 0.58)';
     ctx.lineWidth = 2;
@@ -405,7 +501,6 @@ export function createFrontCoverTexture(fonts: BookFontSet): THREE.CanvasTexture
     ctx.fillRect(-5, -5, 10, 10);
     ctx.restore();
 
-    // Calligraphy "Mulo & Windy"
     const subY = dividerY + 96;
     ctx.font = `400 84px ${fonts.calligraphy}`;
     ctx.fillStyle = 'rgba(8, 5, 4, 0.8)';
@@ -424,110 +519,139 @@ export function createFrontCoverTexture(fonts: BookFontSet): THREE.CanvasTexture
     ctx.fillText('Mulo & Windy', centerX, subY);
   }
 
-  return configureColorTexture(canvas, 8);
+  return configureColorTexture(canvas, 8, mirrored);
 }
 
-function wrapInkText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number
-): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-
-  const lines: string[] = [];
-  let current = words[0];
-
-  for (let i = 1; i < words.length; i++) {
-    const candidate = `${current} ${words[i]}`;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = words[i];
-      if (lines.length === maxLines) {
-        break;
-      }
-    }
-  }
-
-  if (lines.length < maxLines && current) {
-    lines.push(current);
-  }
-
-  if (lines.length === maxLines && words.length > 1) {
-    const joinedLength = lines.join(' ').split(/\s+/).length;
-    if (joinedLength < words.length) {
-      let last = lines[maxLines - 1];
-      while (last.length > 3 && ctx.measureText(`${last}...`).width > maxWidth) {
-        last = last.slice(0, -1).trimEnd();
-      }
-      lines[maxLines - 1] = `${last}...`;
-    }
-  }
-
-  return lines;
-}
-
-export function createPageTexture({
-  side,
-  pageNumber,
-  items,
-  fonts,
-  isWritingBlank = false,
-  isLoading = false,
-  pendingDeleteId = null,
-}: CreatePageTextureOptions): THREE.CanvasTexture {
+export function createInsideCoverTexture(
+  side: 'left' | 'right',
+  mirrored = false
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = PAGE_TEX_WIDTH;
   canvas.height = PAGE_TEX_HEIGHT;
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    // Archival warm cotton paper base
-    ctx.fillStyle = '#F4F2EE';
-    ctx.fillRect(0, 0, PAGE_TEX_WIDTH, PAGE_TEX_HEIGHT);
+    const spineEdge = side === 'left' ? 'right' : 'left';
+    paintLeatherBase(ctx, side === 'left' ? 5113 : 6229, spineEdge);
+  }
 
-    // Soft natural paper fiber grain
-    let seed = 7919 + pageNumber * 31;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 2400; i++) {
-      const x = rand() * PAGE_TEX_WIDTH;
-      const y = rand() * PAGE_TEX_HEIGHT;
-      ctx.fillStyle =
-        rand() > 0.5
-          ? 'rgba(166, 138, 100, 0.035)'
-          : 'rgba(255, 255, 255, 0.14)';
-      ctx.fillRect(x, y, 2, 2);
-    }
+  return configureColorTexture(canvas, 8, mirrored);
+}
 
-    // Center binding gutter shadow (on inner edge) & subtle outer edge shade
-    if (side === 'left') {
-      const gutter = ctx.createLinearGradient(PAGE_TEX_WIDTH - 110, 0, PAGE_TEX_WIDTH, 0);
-      gutter.addColorStop(0, 'rgba(23, 15, 12, 0)');
-      gutter.addColorStop(0.7, 'rgba(23, 15, 12, 0.08)');
-      gutter.addColorStop(1, 'rgba(23, 15, 12, 0.26)');
-      ctx.fillStyle = gutter;
-      ctx.fillRect(PAGE_TEX_WIDTH - 110, 0, 110, PAGE_TEX_HEIGHT);
-    } else {
-      const gutter = ctx.createLinearGradient(0, 0, 110, 0);
-      gutter.addColorStop(0, 'rgba(23, 15, 12, 0.26)');
-      gutter.addColorStop(0.3, 'rgba(23, 15, 12, 0.08)');
-      gutter.addColorStop(1, 'rgba(23, 15, 12, 0)');
-      ctx.fillStyle = gutter;
-      ctx.fillRect(0, 0, 110, PAGE_TEX_HEIGHT);
-    }
+export function createBackCoverTexture(
+  mirrored = false
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = PAGE_TEX_WIDTH;
+  canvas.height = PAGE_TEX_HEIGHT;
+  const ctx = canvas.getContext('2d');
 
-    // Top corners ONLY: "Mulo & Windy" on one corner, bare page number ("01", "02") on opposite corner
+  if (ctx) {
+    paintLeatherBase(ctx, 9011, 'right');
+
+    ctx.strokeStyle = 'rgba(166, 138, 100, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(42, 92);
+    ctx.lineTo(42, 42);
+    ctx.lineTo(92, 42);
+    ctx.moveTo(42, PAGE_TEX_HEIGHT - 92);
+    ctx.lineTo(42, PAGE_TEX_HEIGHT - 42);
+    ctx.lineTo(92, PAGE_TEX_HEIGHT - 42);
+    ctx.stroke();
+  }
+
+  return configureColorTexture(canvas, 8, mirrored);
+}
+
+export function createFlyleafTitleTexture(
+  fonts: BookFontSet,
+  mirrored = false
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = PAGE_TEX_WIDTH;
+  canvas.height = PAGE_TEX_HEIGHT;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    paintCottonPaperBase(ctx, 'right', 6421);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `500 92px ${fonts.handwriting}`;
+    ctx.fillStyle = '#231F1D';
+    ctx.fillText('Our Wishlist', PAGE_TEX_WIDTH * 0.52, PAGE_TEX_HEIGHT * 0.48);
+  }
+
+  return configureColorTexture(canvas, 8, mirrored);
+}
+
+function getLineInkStyle(
+  role: BookLineRole,
+  isUnlocked: boolean
+): string {
+  if (role === 'title') {
+    return isUnlocked ? 'rgba(35, 31, 29, 0.56)' : '#231F1D';
+  }
+  if (role === 'location') {
+    return isUnlocked ? 'rgba(116, 86, 52, 0.56)' : 'rgba(116, 86, 52, 0.9)';
+  }
+  if (role === 'signature') {
+    return isUnlocked ? 'rgba(122, 95, 61, 0.52)' : 'rgba(122, 95, 61, 0.86)';
+  }
+  return isUnlocked ? 'rgba(35, 31, 29, 0.54)' : 'rgba(35, 31, 29, 0.86)';
+}
+
+function drawHandDrawnStrikethrough(
+  ctx: CanvasRenderingContext2D,
+  startX: number,
+  width: number,
+  baselineY: number,
+  seedKey: string
+): void {
+  if (width <= 4) return;
+  const seed = Number.parseInt(hashString(seedKey), 16) || 1;
+  const rand = createSeededRandom(seed);
+
+  const strikeY = baselineY - 12;
+  const x0 = startX - 5;
+  const x1 = startX + width + 7;
+  const midX = (x0 + x1) * 0.5;
+  const arcOffset = (rand() - 0.5) * 4.5;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(116, 86, 52, 0.84)';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, strikeY + (rand() - 0.5) * 2.5);
+  ctx.quadraticCurveTo(midX, strikeY + arcOffset, x1, strikeY + (rand() - 0.5) * 2.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function createContentPageTexture(
+  page: BookPageModel,
+  options: RenderBookPageOptions
+): THREE.CanvasTexture {
+  const { fonts, isLoading = false, pendingDeleteId = null, mirrored = false } =
+    options;
+  const pageNumber = page.pageNumber ?? 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = PAGE_TEX_WIDTH;
+  canvas.height = PAGE_TEX_HEIGHT;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    paintCottonPaperBase(ctx, page.side, 7919 + pageNumber * 31);
+
+    // Top corners ONLY: "Mulo & Windy" on one corner and bare digits ("01", "02", ...) on the opposite corner.
     const headerY = 84;
     const formattedNumber = String(pageNumber).padStart(2, '0');
     ctx.textBaseline = 'middle';
 
-    if (side === 'left') {
+    if (page.side === 'left') {
       ctx.textAlign = 'left';
       ctx.font = `400 28px ${fonts.serif}`;
       ctx.fillStyle = 'rgba(26, 26, 26, 0.56)';
@@ -549,7 +673,6 @@ export function createPageTexture({
       ctx.fillText(formattedNumber, PAGE_TEX_WIDTH - 76, headerY);
     }
 
-    // Fine top header separator
     ctx.strokeStyle = 'rgba(26, 26, 26, 0.14)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -557,186 +680,273 @@ export function createPageTexture({
     ctx.lineTo(PAGE_TEX_WIDTH - 76, 126);
     ctx.stroke();
 
-    // Horizontal ruled paper lines
     ctx.strokeStyle = 'rgba(26, 26, 26, 0.11)';
     ctx.lineWidth = 1.2;
-    for (let y = FIRST_RULE_Y; y <= LAST_RULE_Y; y += LINE_STEP) {
+    for (let i = 0; i < LINES_PER_PAGE; i++) {
+      const ruleY = getLineRuleY(i);
       ctx.beginPath();
-      ctx.moveTo(76, y);
-      ctx.lineTo(PAGE_TEX_WIDTH - 76, y);
+      ctx.moveTo(76, ruleY);
+      ctx.lineTo(PAGE_TEX_WIDTH - 76, ruleY);
       ctx.stroke();
     }
 
-    if (isWritingBlank) {
-      return configureColorTexture(canvas, 8);
-    }
-
-    if (isLoading) {
+    if (isLoading && pageNumber === 1 && page.lines.length === 0) {
       ctx.fillStyle = 'rgba(26, 26, 26, 0.08)';
-      for (let slot = 0; slot < ENTRIES_PER_PAGE; slot++) {
-        const y = SLOT_START_Y + slot * SLOT_HEIGHT;
-        ctx.fillRect(88, y + 20, 32, 32);
-        ctx.fillRect(148, y + 20, 480, 30);
-        ctx.fillRect(148, y + 84, 620, 22);
-        ctx.fillRect(148, y + 140, 420, 22);
-      }
-      return configureColorTexture(canvas, 8);
-    }
-
-    const visibleItems = items.slice(0, ENTRIES_PER_PAGE);
-
-    if (visibleItems.length === 0) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `400 40px ${fonts.handwriting}`;
-      ctx.fillStyle = 'rgba(35, 31, 29, 0.42)';
-      ctx.fillText(
-        'Tap the quill to ink a wish...',
-        PAGE_TEX_WIDTH / 2,
-        PAGE_TEX_HEIGHT * 0.46
-      );
-      return configureColorTexture(canvas, 8);
-    }
-
-    for (let i = 0; i < visibleItems.length; i++) {
-      const item = visibleItems[i];
-      const top = SLOT_START_Y + i * SLOT_HEIGHT;
-      const isUnlocked = item.status === 'unlocked';
-
-      // Subtle slot divider between entries
-      if (i > 0) {
-        ctx.strokeStyle = 'rgba(166, 138, 100, 0.28)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(96, top - 18);
-        ctx.lineTo(PAGE_TEX_WIDTH - 96, top - 18);
-        ctx.stroke();
-      }
-
-      // Hairline ink checkbox on left margin
-      const boxX = 86;
-      const boxY = top + 16;
-      const boxSize = 30;
-      ctx.strokeStyle = isUnlocked ? '#8F724D' : 'rgba(35, 31, 29, 0.55)';
-      ctx.lineWidth = 2.2;
-      ctx.strokeRect(boxX, boxY, boxSize, boxSize);
-
-      if (isUnlocked) {
-        ctx.fillStyle = 'rgba(166, 138, 100, 0.16)';
-        ctx.fillRect(boxX, boxY, boxSize, boxSize);
-
-        ctx.strokeStyle = '#6F5432';
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(boxX + 6, boxY + 15);
-        ctx.lineTo(boxX + 13, boxY + 23);
-        ctx.lineTo(boxX + 25, boxY + 7);
-        ctx.stroke();
-      }
-
-      // Micro delete mark at right margin of slot
-      const isPendingDelete = pendingDeleteId === item.id;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      if (isPendingDelete) {
-        ctx.font = `500 22px ${fonts.sans}`;
-        ctx.fillStyle = '#8B261D';
-        ctx.fillText('Remove?', PAGE_TEX_WIDTH - 86, top + 31);
-      } else {
-        ctx.strokeStyle = 'rgba(35, 31, 29, 0.34)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(PAGE_TEX_WIDTH - 106, top + 22);
-        ctx.lineTo(PAGE_TEX_WIDTH - 88, top + 40);
-        ctx.moveTo(PAGE_TEX_WIDTH - 88, top + 22);
-        ctx.lineTo(PAGE_TEX_WIDTH - 106, top + 40);
-        ctx.stroke();
-      }
-
-      // Title in Dancing Script sepia ink
-      const titleX = 140;
-      const titleBaselineY = top + 34;
-      const maxTitleWidth = PAGE_TEX_WIDTH - 280;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `600 44px ${fonts.handwriting}`;
-      ctx.fillStyle = isUnlocked ? 'rgba(35, 31, 29, 0.65)' : '#231F1D';
-
-      const titleLines = wrapInkText(ctx, item.title, maxTitleWidth, 1);
-      const renderedTitle = titleLines[0] ?? item.title;
-      ctx.fillText(renderedTitle, titleX, titleBaselineY);
-
-      if (isUnlocked) {
-        const titleW = Math.min(maxTitleWidth, ctx.measureText(renderedTitle).width);
-        ctx.strokeStyle = 'rgba(143, 114, 77, 0.85)';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(titleX - 4, titleBaselineY + 2);
-        ctx.lineTo(titleX + titleW + 6, titleBaselineY + 1);
-        ctx.stroke();
-      }
-
-      // Subtle location + date/author ink line
-      const metaParts: string[] = [];
-      if (item.location) metaParts.push(item.location);
-      if (isUnlocked && item.completedDate) metaParts.push(item.completedDate);
-      if (item.createdBy) metaParts.push(`— ${item.createdBy}`);
-
-      let nextBaselineY = top + 96;
-      if (metaParts.length > 0) {
-        ctx.font = `400 29px ${fonts.handwriting}`;
-        ctx.fillStyle = 'rgba(122, 95, 61, 0.9)';
-        ctx.fillText(metaParts.join('  ·  '), titleX, nextBaselineY);
-        nextBaselineY += LINE_STEP;
-      }
-
-      // Target note wrapped across ruled lines
-      if (item.targetNote) {
-        ctx.font = `400 34px ${fonts.handwriting}`;
-        ctx.fillStyle = 'rgba(35, 31, 29, 0.84)';
-        const noteLines = wrapInkText(
-          ctx,
-          item.targetNote,
-          PAGE_TEX_WIDTH - 228,
-          metaParts.length > 0 ? 3 : 4
-        );
-        for (const line of noteLines) {
-          ctx.fillText(line, titleX, nextBaselineY);
-          nextBaselineY += LINE_STEP;
+      for (const lineIdx of [0, 1, 2, 4, 5, 6, 8, 9]) {
+        const y = getLineRuleY(lineIdx) - 34;
+        if (lineIdx % 4 === 0) {
+          ctx.fillRect(86, y, 28, 28);
+          ctx.fillRect(BOOK_TEXT_LEFT_X, y + 2, 420, 24);
+        } else {
+          ctx.fillRect(BOOK_TEXT_LEFT_X, y + 4, 560, 18);
         }
+      }
+      return configureColorTexture(canvas, 8, mirrored);
+    }
+
+    for (const line of page.lines) {
+      const ruleY = getLineRuleY(line.lineIndex);
+      const baselineY = ruleY - 12;
+      const isUnlocked = line.status === 'unlocked';
+
+      if (line.isEntryFirstLine) {
+        const boxX = 84;
+        const boxY = ruleY - 38;
+        const boxSize = 28;
+
+        ctx.strokeStyle = isUnlocked ? '#8F724D' : 'rgba(35, 31, 29, 0.55)';
+        ctx.lineWidth = 2.1;
+        ctx.strokeRect(boxX, boxY, boxSize, boxSize);
+
+        if (isUnlocked) {
+          ctx.fillStyle = 'rgba(166, 138, 100, 0.16)';
+          ctx.fillRect(boxX, boxY, boxSize, boxSize);
+
+          ctx.strokeStyle = '#6F5432';
+          ctx.lineWidth = 2.8;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(boxX + 6, boxY + 14);
+          ctx.lineTo(boxX + 12, boxY + 21);
+          ctx.lineTo(boxX + 23, boxY + 7);
+          ctx.stroke();
+        }
+
+        const isPendingDelete = pendingDeleteId === line.entryId;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        if (isPendingDelete) {
+          ctx.font = `500 21px ${fonts.sans}`;
+          ctx.fillStyle = '#8B261D';
+          ctx.fillText('Remove?', PAGE_TEX_WIDTH - 80, ruleY - 24);
+        } else {
+          ctx.strokeStyle = 'rgba(35, 31, 29, 0.34)';
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          ctx.moveTo(PAGE_TEX_WIDTH - 102, ruleY - 32);
+          ctx.lineTo(PAGE_TEX_WIDTH - 86, ruleY - 16);
+          ctx.moveTo(PAGE_TEX_WIDTH - 86, ruleY - 32);
+          ctx.lineTo(PAGE_TEX_WIDTH - 102, ruleY - 16);
+          ctx.stroke();
+        }
+      }
+
+      const drawX =
+        line.role === 'signature' ? BOOK_TEXT_LEFT_X + 10 : BOOK_TEXT_LEFT_X;
+      const font = getBookLineFont(line.role, fonts.handwriting);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = font;
+      ctx.fillStyle = getLineInkStyle(line.role, isUnlocked);
+      ctx.fillText(line.text, drawX, baselineY);
+
+      if (isUnlocked && line.role !== 'signature') {
+        const textWidth = ctx.measureText(line.text).width;
+        drawHandDrawnStrikethrough(
+          ctx,
+          drawX,
+          textWidth,
+          baselineY,
+          `${line.entryId}:${line.lineIndex}`
+        );
       }
     }
   }
 
-  return configureColorTexture(canvas, 8);
+  return configureColorTexture(canvas, 8, mirrored);
 }
 
-export function hitTestPageUV(
+export function renderBookPageTexture(
+  page: BookPageModel,
+  options: RenderBookPageOptions
+): THREE.CanvasTexture {
+  const mirrored = options.mirrored === true;
+
+  switch (page.kind) {
+    case 'front-cover':
+      return createFrontCoverTexture(options.fonts, mirrored);
+    case 'inside-front-cover':
+    case 'inside-back-cover':
+      return createInsideCoverTexture(page.side, mirrored);
+    case 'flyleaf-title':
+      return createFlyleafTitleTexture(options.fonts, mirrored);
+    case 'back-cover':
+      return createBackCoverTexture(mirrored);
+    case 'content':
+      return createContentPageTexture(page, options);
+  }
+}
+
+export function computeBookPageCacheKey(
+  page: BookPageModel,
+  options: RenderBookPageOptions
+): string {
+  const mirroredFlag = options.mirrored ? 'mirror' : 'normal';
+  const fontSignature = hashString(
+    `${options.fonts.serif}|${options.fonts.calligraphy}|${options.fonts.handwriting}|${options.fonts.sans}`
+  );
+
+  if (page.kind !== 'content') {
+    return `${page.pageKey}:${page.kind}:${page.side}:${mirroredFlag}:${fontSignature}`;
+  }
+
+  const relevantPendingDelete =
+    options.pendingDeleteId &&
+    page.entryRegions.some(
+      (region) => region.entryId === options.pendingDeleteId
+    )
+      ? options.pendingDeleteId
+      : '';
+
+  const showLoadingSkeleton =
+    Boolean(options.isLoading) &&
+    page.pageNumber === 1 &&
+    page.lines.length === 0;
+
+  const linesPayload = page.lines
+    .map(
+      (line) =>
+        `${line.lineIndex}|${line.entryId}|${line.role}|${line.status}|${line.isEntryFirstLine ? 1 : 0}|${line.text}`
+    )
+    .join('\n');
+
+  const contentHash = hashString(
+    `${linesPayload}#del:${relevantPendingDelete}#load:${showLoadingSkeleton ? 1 : 0}`
+  );
+
+  return `${page.pageKey}:${page.side}:${page.pageNumber ?? 0}:${mirroredFlag}:${fontSignature}:${contentHash}`;
+}
+
+export class BookPageTextureCache {
+  private readonly textures = new Map<string, THREE.CanvasTexture>();
+  private readonly slotToCacheKey = new Map<string, string>();
+
+  getOrCreate(
+    page: BookPageModel,
+    options: RenderBookPageOptions
+  ): THREE.CanvasTexture {
+    const slotKey = `${page.pageKey}:${options.mirrored ? 'mirror' : 'normal'}`;
+    const cacheKey = computeBookPageCacheKey(page, options);
+
+    const existingForSlot = this.slotToCacheKey.get(slotKey);
+    if (existingForSlot === cacheKey) {
+      const cached = this.textures.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const existingDirect = this.textures.get(cacheKey);
+    if (existingDirect) {
+      if (existingForSlot && existingForSlot !== cacheKey) {
+        const stale = this.textures.get(existingForSlot);
+        if (stale) {
+          stale.dispose();
+          this.textures.delete(existingForSlot);
+        }
+      }
+      this.slotToCacheKey.set(slotKey, cacheKey);
+      return existingDirect;
+    }
+
+    if (existingForSlot) {
+      const stale = this.textures.get(existingForSlot);
+      if (stale) {
+        stale.dispose();
+      }
+      this.textures.delete(existingForSlot);
+    }
+
+    const texture = renderBookPageTexture(page, options);
+    this.textures.set(cacheKey, texture);
+    this.slotToCacheKey.set(slotKey, cacheKey);
+    return texture;
+  }
+
+  prune(validSlotKeys: ReadonlySet<string>): void {
+    for (const [slotKey, cacheKey] of this.slotToCacheKey.entries()) {
+      if (validSlotKeys.has(slotKey)) continue;
+      const texture = this.textures.get(cacheKey);
+      if (texture) {
+        texture.dispose();
+      }
+      this.textures.delete(cacheKey);
+      this.slotToCacheKey.delete(slotKey);
+    }
+  }
+
+  get size(): number {
+    return this.textures.size;
+  }
+
+  disposeAll(): void {
+    for (const texture of this.textures.values()) {
+      texture.dispose();
+    }
+    this.textures.clear();
+    this.slotToCacheKey.clear();
+  }
+}
+
+export function hitTestBookPageUV(
   u: number,
   v: number,
-  items: readonly WishlistItem[]
+  page: BookPageModel,
+  itemsById: ReadonlyMap<string, WishlistItem>
 ): PageHitResult {
-  const visibleItems = items.slice(0, ENTRIES_PER_PAGE);
-  if (visibleItems.length === 0) {
+  if (page.kind !== 'content' || page.entryRegions.length === 0) {
     return { kind: 'flip' };
   }
 
   const xNorm = THREE.MathUtils.clamp(u, 0, 1);
-  const yPx = (1 - THREE.MathUtils.clamp(v, 0, 1)) * PAGE_TEX_HEIGHT;
+  const yNorm = 1 - THREE.MathUtils.clamp(v, 0, 1);
 
-  for (let i = 0; i < visibleItems.length; i++) {
-    const item = visibleItems[i];
-    const top = SLOT_START_Y + i * SLOT_HEIGHT;
+  for (const region of page.entryRegions) {
+    if (yNorm < region.yNormStart || yNorm > region.yNormEnd) {
+      continue;
+    }
 
-    if (yPx >= top - 8 && yPx <= top + 84) {
-      if (xNorm >= 0.81 && xNorm <= 0.96) {
+    const item = itemsById.get(region.entryId);
+    if (!item) {
+      continue;
+    }
+
+    if (!region.isContinuation) {
+      const firstLineBand = getLineBandYNorm(region.startLine, region.startLine);
+      if (
+        yNorm >= firstLineBand.yNormStart &&
+        yNorm <= firstLineBand.yNormEnd &&
+        xNorm >= 0.83 &&
+        xNorm <= 0.96
+      ) {
         return { kind: 'delete', item };
       }
-      if (xNorm >= 0.05 && xNorm <= 0.78) {
-        return { kind: 'toggle', item };
-      }
+    }
+
+    if (xNorm >= 0.05 && xNorm <= 0.82) {
+      return { kind: 'toggle', item };
     }
   }
 

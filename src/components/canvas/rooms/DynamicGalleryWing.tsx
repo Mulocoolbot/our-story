@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Text, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { audioManager } from '@/lib/audioManager';
@@ -15,43 +14,34 @@ import {
   CORRIDOR_WIDTH,
   ComputedCorridor,
   ComputedRoom,
-  ComputedWishlistPortal,
   ENTRY_ZONE_LENGTH,
 } from '@/lib/roomLayout';
 import { ExhibitFrame } from '@/components/canvas/rooms/ExhibitFrame';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
-import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
 export interface DynamicGalleryWingProps {
   room: ComputedRoom;
   nextCorridor?: ComputedCorridor;
-  wishlistPortal?: ComputedWishlistPortal | null;
 }
 
 const NOOP_RAYCAST = () => null;
 
-interface WishlistPortalGateProps {
-  portal: ComputedWishlistPortal;
-  onEnterWishlist: () => void;
-  brassMaterial: ReturnType<typeof createMuseumMaterialSet>['mutedBrass'];
-  brassHoverMaterial: ReturnType<
-    typeof createMuseumMaterialSet
-  >['mutedBrassHover'];
-  recessMaterial: ReturnType<
-    typeof createMuseumMaterialSet
-  >['recessWallPlaster'];
-  coveMaterial: ReturnType<typeof createMuseumMaterialSet>['coveEmissive'];
+interface EndOfWingWallProps {
+  width: number;
+  height: number;
+  depth: number;
+  materials: ReturnType<typeof createMuseumMaterialSet>;
+  onReturnToHub: () => void;
 }
 
-function WishlistPortalGate({
-  portal,
-  onEnterWishlist,
-  brassMaterial,
-  brassHoverMaterial,
-  recessMaterial,
-  coveMaterial,
-}: WishlistPortalGateProps) {
+function EndOfWingWall({
+  width,
+  height,
+  depth,
+  materials,
+  onReturnToHub,
+}: EndOfWingWallProps) {
   const isZoneActive = useZoneActive();
   const [hovered, setHovered] = useState(false);
   const activeHovered = isZoneActive && hovered;
@@ -63,120 +53,165 @@ function WishlistPortalGate({
     };
   }, [activeHovered]);
 
-  const portalW = portal.width;
-  const portalH = portal.height;
-  const activeBrass = activeHovered ? brassHoverMaterial : brassMaterial;
   const interactiveRaycast = isZoneActive
     ? THREE.Mesh.prototype.raycast
     : NOOP_RAYCAST;
+  const activeBrass = activeHovered
+    ? materials.mutedBrassHover
+    : materials.mutedBrass;
 
   return (
-    <group
-      name="wishlist-portal"
-      position={portal.position}
-      onClick={(e) => {
-        if (!isZoneActive) return;
-        e.stopPropagation();
-        onEnterWishlist();
-      }}
-      onPointerOver={(e) => {
-        if (!isZoneActive) return;
-        e.stopPropagation();
-        setHovered(true);
-      }}
-      onPointerOut={() => setHovered(false)}
-    >
+    <group name="end-of-wing-wall" position={[0, 0, -depth / 2]}>
+      {/* Solid Warm Dark Plaster End Wall */}
       <mesh
-        position={[0, portalH / 2, 0.02]}
-        raycast={interactiveRaycast}
-        material={recessMaterial}
+        position={[0, height / 2, -0.18]}
+        receiveShadow
+        material={materials.galleryWallPlaster}
       >
-        <boxGeometry args={[portalW, portalH, 0.06]} />
+        <boxGeometry args={[width + 0.36, height, 0.36]} />
       </mesh>
 
-      {/* Brushed Brass Arch Frame */}
+      {/* Baseboard & Crown Trim */}
       <mesh
-        position={[-portalW / 2, portalH / 2, 0.05]}
-        raycast={interactiveRaycast}
-        material={activeBrass}
+        position={[0, 0.11, 0.03]}
+        material={materials.architecturalTrim}
       >
-        <boxGeometry args={[0.09, portalH, 0.12]} />
+        <boxGeometry args={[width, 0.22, 0.06]} />
       </mesh>
       <mesh
-        position={[portalW / 2, portalH / 2, 0.05]}
-        raycast={interactiveRaycast}
-        material={activeBrass}
+        position={[0, height - 0.12, 0.04]}
+        material={materials.architecturalTrim}
       >
-        <boxGeometry args={[0.09, portalH, 0.12]} />
-      </mesh>
-      <mesh
-        position={[0, portalH, 0.05]}
-        raycast={interactiveRaycast}
-        material={activeBrass}
-      >
-        <boxGeometry args={[portalW + 0.09, 0.09, 0.12]} />
+        <boxGeometry args={[width, 0.24, 0.08]} />
       </mesh>
 
-      {/* Warm Perimeter Threshold Cove Trim */}
+      {/* Corner Pilasters */}
+      {[-1, 1].map((sideSign) => (
+        <group
+          key={`end-corner-pilaster-${sideSign}`}
+          position={[sideSign * (width / 2 - 0.2), 0, 0.2]}
+        >
+          <mesh
+            position={[0, height / 2, 0]}
+            castShadow
+            receiveShadow
+            material={materials.galleryWallPlaster}
+          >
+            <boxGeometry args={[0.4, height, 0.4]} />
+          </mesh>
+          <mesh
+            position={[0, 0.11, 0]}
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[0.44, 0.22, 0.44]} />
+          </mesh>
+          <mesh
+            position={[0, height - 0.22, 0]}
+            material={materials.mutedBrass}
+          >
+            <boxGeometry args={[0.42, 0.025, 0.42]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Subtle Warm Floor & Upper Cove Light Strips */}
       <mesh
-        position={[0, portalH - 0.08, 0.04]}
+        position={[0, 0.03, 0.065]}
         raycast={NOOP_RAYCAST}
-        material={coveMaterial}
+        material={materials.coveEmissive}
       >
-        <boxGeometry args={[portalW - 0.16, 0.025, 0.02]} />
+        <boxGeometry args={[width - 0.9, 0.02, 0.015]} />
       </mesh>
       <mesh
-        position={[0, 0.03, 0.05]}
+        position={[0, height - 0.25, 0.04]}
         raycast={NOOP_RAYCAST}
-        material={coveMaterial}
+        material={materials.coveEmissive}
       >
-        <boxGeometry args={[portalW - 0.12, 0.02, 0.06]} />
+        <boxGeometry args={[width - 0.9, 0.02, 0.015]} />
       </mesh>
 
-      <Text
-        raycast={NOOP_RAYCAST}
-        font="/fonts/jetbrains-mono-latin-400.woff"
-        position={[0, 1.98, 0.08]}
-        fontSize={0.115}
-        color="#F4F2EE"
-        anchorX="center"
-        anchorY="middle"
-        letterSpacing={0.12}
-        maxWidth={portalW - 0.45}
-        textAlign="center"
+      {/* Subtle Recessed Feature Backing */}
+      <mesh
+        position={[0, 1.9, 0.02]}
+        receiveShadow
+        material={materials.recessWallPlaster}
       >
-        NEXT PAVILION — THE FUTURE WISHLIST
-      </Text>
+        <boxGeometry args={[3.4, 1.85, 0.04]} />
+      </mesh>
 
-      <Text
-        raycast={NOOP_RAYCAST}
-        font="/fonts/jetbrains-mono-latin-400.woff"
-        position={[0, 1.48, 0.08]}
-        fontSize={0.062}
-        color="#A68A64"
-        anchorX="center"
-        anchorY="middle"
-        letterSpacing={0.15}
+      {/* Minimalist Diegetic Muted-Brass Framed Plaque */}
+      <group
+        name="end-of-wing-return-plaque"
+        position={[0, 1.85, 0.06]}
+        onClick={(e) => {
+          if (!isZoneActive) return;
+          e.stopPropagation();
+          onReturnToHub();
+        }}
+        onPointerOver={(e) => {
+          if (!isZoneActive) return;
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
       >
-        ENTER CURATED ARCHIVE
-      </Text>
+        <mesh
+          raycast={interactiveRaycast}
+          material={materials.plaqueBacking}
+        >
+          <boxGeometry args={[2.56, 0.78, 0.04]} />
+        </mesh>
+        <mesh
+          position={[0, 0.39, 0.015]}
+          raycast={interactiveRaycast}
+          material={activeBrass}
+        >
+          <boxGeometry args={[2.6, 0.024, 0.03]} />
+        </mesh>
+        <mesh
+          position={[0, -0.39, 0.015]}
+          raycast={interactiveRaycast}
+          material={activeBrass}
+        >
+          <boxGeometry args={[2.6, 0.024, 0.03]} />
+        </mesh>
+        <mesh
+          position={[-1.29, 0, 0.015]}
+          raycast={interactiveRaycast}
+          material={activeBrass}
+        >
+          <boxGeometry args={[0.024, 0.804, 0.03]} />
+        </mesh>
+        <mesh
+          position={[1.29, 0, 0.015]}
+          raycast={interactiveRaycast}
+          material={activeBrass}
+        >
+          <boxGeometry args={[0.024, 0.804, 0.03]} />
+        </mesh>
 
-      <VolumetricLightShaft
-        variant="spotlight"
-        position={[0, 2.35, 0.65]}
-        rotation={[0.24, 0, 0]}
-        topRadius={0.28}
-        bottomRadius={1.65}
-        height={3.6}
-        opacity={hovered ? 0.13 : 0.085}
-      />
+        <Text
+          raycast={NOOP_RAYCAST}
+          font="/fonts/jetbrains-mono-latin-400.woff"
+          position={[0, 0, 0.028]}
+          fontSize={0.088}
+          color={activeHovered ? '#A68A64' : '#F4F2EE'}
+          anchorX="center"
+          anchorY="middle"
+          letterSpacing={0.14}
+          maxWidth={2.3}
+          textAlign="center"
+        >
+          END OF WING · RETURN TO HUB
+        </Text>
+      </group>
 
       <pointLight
-        position={[0, 3.6, 1.45]}
-        intensity={isZoneActive ? (hovered ? 4.2 : 2.5) : 0}
-        distance={8}
-        decay={1.9}
-        color={hovered ? '#FFE7C2' : '#F3D8AC'}
+        position={[0, height - 0.8, 1.35]}
+        intensity={isZoneActive ? (activeHovered ? 2.4 : 1.6) : 0}
+        distance={7}
+        decay={2}
+        color="#F3D8AC"
       />
     </group>
   );
@@ -185,15 +220,17 @@ function WishlistPortalGate({
 export function DynamicGalleryWing({
   room,
   nextCorridor,
-  wishlistPortal,
 }: DynamicGalleryWingProps) {
   const isZoneActive = useZoneActive();
-  const router = useRouter();
   const inspectedExhibitId = useMuseumStore(
     (state) => state.inspectedExhibitId
   );
   const setInspectedExhibitId = useMuseumStore(
     (state) => state.setInspectedExhibitId
+  );
+  const returnToHub = useMuseumStore((state) => state.returnToHub);
+  const setHasInteractedAudio = useMuseumStore(
+    (state) => state.setHasInteractedAudio
   );
 
   const floorMaps = useTexture({
@@ -257,19 +294,15 @@ export function DynamicGalleryWing({
     [bayCount, depth]
   );
 
-  const isFinalPortalRoom = Boolean(
-    wishlistPortal && wishlistPortal.roomId === room.id
-  );
-
   const handleSelectExhibit = (exhibitId: string) => {
     audioManager.playArtifactClick();
     setInspectedExhibitId(exhibitId);
   };
 
-  const handleEnterWishlist = () => {
+  const handleReturnToHub = () => {
     audioManager.playArtifactClick();
-    audioManager.pauseForRouteLeave();
-    router.push('/wishlist');
+    setHasInteractedAudio(true);
+    returnToHub();
   };
 
   return (
@@ -545,16 +578,8 @@ export function DynamicGalleryWing({
           );
         })}
 
-        {/* Exit Zone: Solid Back Wall (for Portal) OR Dividing Archway + Corridor */}
-        {isFinalPortalRoom ? (
-          <mesh
-            position={[0, height / 2, -depth / 2]}
-            receiveShadow
-            material={materials.galleryWallPlaster}
-          >
-            <planeGeometry args={[width, height]} />
-          </mesh>
-        ) : nextCorridor ? (
+        {/* Exit Zone: Dividing Archway + Corridor OR Sealed Architectural End Wall */}
+        {nextCorridor ? (
           <group position={[0, 0, -depth / 2]}>
             <mesh
               position={[
@@ -672,7 +697,15 @@ export function DynamicGalleryWing({
               />
             </group>
           </group>
-        ) : null}
+        ) : (
+          <EndOfWingWall
+            width={width}
+            height={height}
+            depth={depth}
+            materials={materials}
+            onReturnToHub={handleReturnToHub}
+          />
+        )}
       </group>
 
       {/* Exhibit Frames placed at World Coordinates from roomLayout */}
@@ -688,18 +721,6 @@ export function DynamicGalleryWing({
           matBoardMaterial={materials.matBoard}
         />
       ))}
-
-      {/* Final Wishlist Portal */}
-      {isFinalPortalRoom && wishlistPortal && (
-        <WishlistPortalGate
-          portal={wishlistPortal}
-          onEnterWishlist={handleEnterWishlist}
-          brassMaterial={materials.mutedBrass}
-          brassHoverMaterial={materials.mutedBrassHover}
-          recessMaterial={materials.recessWallPlaster}
-          coveMaterial={materials.coveEmissive}
-        />
-      )}
     </group>
   );
 }
