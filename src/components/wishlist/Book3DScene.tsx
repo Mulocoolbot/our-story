@@ -17,6 +17,8 @@ import {
   BOOK_DEFAULT_MAX_TEXT_WIDTH,
   getSpreadIndexForPage,
   paginateWishlistBook,
+  type BookEntryRegion,
+  type BookPageModel,
 } from '@/lib/bookPagination';
 import {
   BookPageTextureCache,
@@ -89,11 +91,43 @@ interface PointerDragSession {
 }
 
 const COVER_HOLD_SECONDS = 0.45;
-const DRAG_DEADZONE_PX = 6;
+const DRAG_DEADZONE_PX = 12;
+const ENTRY_HIT_Y_TOLERANCE = 0.02;
+const OUTER_FLIP_EDGE_LEFT = 0.1;
+const OUTER_FLIP_EDGE_RIGHT = 0.9;
 const FLICK_VEL_THRESHOLD = 0.45;
 const SPRING_OMEGA = 9.2;
 const SPRING_DAMPING = 2 * 0.96 * SPRING_OMEGA;
 const OPEN_STAGE_TILT_X = -0.14;
+
+function findEntryRegionAtYNorm(
+  page: BookPageModel,
+  yNorm: number,
+  tolerance = ENTRY_HIT_Y_TOLERANCE
+): BookEntryRegion | null {
+  if (page.kind !== 'content' || page.entryRegions.length === 0) {
+    return null;
+  }
+
+  let bestRegion: BookEntryRegion | null = null;
+  let bestDist = Infinity;
+
+  for (const region of page.entryRegions) {
+    if (
+      yNorm >= region.yNormStart - tolerance &&
+      yNorm <= region.yNormEnd + tolerance
+    ) {
+      const center = (region.yNormStart + region.yNormEnd) * 0.5;
+      const dist = Math.abs(yNorm - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestRegion = region;
+      }
+    }
+  }
+
+  return bestRegion;
+}
 
 const _cameraLookCurrent = new THREE.Vector3(0, -0.02, 0);
 const _cameraLookDesired = new THREE.Vector3(0, -0.02, 0);
@@ -212,6 +246,8 @@ function BookStageContent({
   const stageGroupRef = useRef<THREE.Group>(null);
   const [isBookOpen, setIsBookOpen] = useState(false);
   const isBookOpenRef = useRef(false);
+  const [settledLeafIndex, setSettledLeafIndex] = useState<number | null>(0);
+  const settledLeafRef = useRef<number | null>(0);
 
   const openTimerRef = useRef(0);
   const closeSignaledRef = useRef(false);
@@ -350,6 +386,19 @@ function BookStageContent({
         setIsBookOpen(openNow);
       }
 
+      const nearestLeaf = Math.round(motion.progress);
+      const nextSettled =
+        !motion.isDragging &&
+        !isClosing &&
+        focusMode === null &&
+        Math.abs(motion.progress - nearestLeaf) <= 0.12
+          ? nearestLeaf
+          : null;
+      if (nextSettled !== settledLeafRef.current) {
+        settledLeafRef.current = nextSettled;
+        setSettledLeafIndex(nextSettled);
+      }
+
       const aspect = size.width / Math.max(1, size.height);
       syncBookCameraPose(
         camera,
@@ -382,6 +431,10 @@ function BookStageContent({
       if (isBookOpenRef.current) {
         isBookOpenRef.current = false;
         setIsBookOpen(false);
+      }
+      if (settledLeafRef.current !== null) {
+        settledLeafRef.current = null;
+        setSettledLeafIndex(null);
       }
 
       const aspect = size.width / Math.max(1, size.height);
@@ -449,7 +502,7 @@ function BookStageContent({
   ]);
 
   const handleLeafFaceClick = useCallback(
-    (leafIndex: number, face: 'front' | 'back', _u: number, v: number) => {
+    (leafIndex: number, face: 'front' | 'back', u: number, v: number) => {
       const motion = motionRef.current;
       if (
         motion.didDrag ||
@@ -495,9 +548,7 @@ function BookStageContent({
 
         if (page.kind === 'content' && page.entryRegions.length > 0) {
           const yNorm = 1 - THREE.MathUtils.clamp(v, 0, 1);
-          const matchedRegion = page.entryRegions.find(
-            (region) => yNorm >= region.yNormStart && yNorm <= region.yNormEnd
-          );
+          const matchedRegion = findEntryRegionAtYNorm(page, yNorm);
 
           if (matchedRegion) {
             onFlipSound();
@@ -515,7 +566,12 @@ function BookStageContent({
           }
         }
 
-        flipPage(isLeftFace ? 'prev' : 'next');
+        // Only flip via click on extreme outer corners; center clicks are reserved for entries.
+        if (isLeftFace && u < OUTER_FLIP_EDGE_LEFT) {
+          flipPage('prev');
+        } else if (isRightFace && u > OUTER_FLIP_EDGE_RIGHT) {
+          flipPage('next');
+        }
       }
     },
     [
@@ -530,13 +586,56 @@ function BookStageContent({
     ]
   );
 
-  const handlePageHover = useCallback(
-    (side: 'left' | 'right' | null) => {
-      if (motionRef.current.isDragging || focusMode !== null) return;
-      document.body.style.cursor = side ? 'pointer' : 'auto';
+  const handleLeafFaceHover = useCallback(
+    (leafIndex: number, face: 'front' | 'back', u: number, v: number) => {
+      const motion = motionRef.current;
+      if (motion.isDragging || focusMode !== null) return;
+
+      const settled = Math.round(motion.progress);
+      if (Math.abs(motion.progress - settled) > 0.12) {
+        document.body.style.cursor = 'auto';
+        return;
+      }
+
+      if (
+        (settled === 0 && leafIndex === 0 && face === 'front') ||
+        (settled === totalLeaves &&
+          leafIndex === totalLeaves - 1 &&
+          face === 'back')
+      ) {
+        document.body.style.cursor = 'pointer';
+        return;
+      }
+
+      const isLeftFace = leafIndex === settled - 1 && face === 'back';
+      const isRightFace = leafIndex === settled && face === 'front';
+      if (!isLeftFace && !isRightFace) {
+        document.body.style.cursor = 'auto';
+        return;
+      }
+
+      const page = isLeftFace
+        ? pagination.leaves[leafIndex]?.back
+        : pagination.leaves[leafIndex]?.front;
+
+      const yNorm = 1 - THREE.MathUtils.clamp(v, 0, 1);
+      const isOverEntry =
+        Boolean(page) && findEntryRegionAtYNorm(page, yNorm) !== null;
+      const isOverOuterEdge =
+        (isLeftFace && u < OUTER_FLIP_EDGE_LEFT) ||
+        (isRightFace && u > OUTER_FLIP_EDGE_RIGHT);
+
+      document.body.style.cursor =
+        isOverEntry || isOverOuterEdge ? 'pointer' : 'auto';
     },
-    [motionRef, focusMode]
+    [motionRef, focusMode, totalLeaves, pagination.leaves]
   );
+
+  const handleLeafFaceOut = useCallback(() => {
+    if (!motionRef.current.isDragging) {
+      document.body.style.cursor = 'auto';
+    }
+  }, [motionRef]);
 
   return (
     <>
@@ -579,9 +678,11 @@ function BookStageContent({
 
         <BookMesh3D
           leaves={leafRenderItems}
+          settledLeafIndex={settledLeafIndex}
           bookTurnProgressRef={bookTurnProgressRef}
           onLeafFaceClick={handleLeafFaceClick}
-          onPageHover={handlePageHover}
+          onLeafFaceHover={handleLeafFaceHover}
+          onLeafFaceOut={handleLeafFaceOut}
         />
       </group>
     </>

@@ -30,6 +30,7 @@ export interface BookLeafRenderItem {
 
 export interface BookMesh3DProps {
   leaves: readonly BookLeafRenderItem[];
+  settledLeafIndex: number | null;
   bookTurnProgressRef: MutableRefObject<number>;
   onLeafFaceClick: (
     leafIndex: number,
@@ -37,9 +38,16 @@ export interface BookMesh3DProps {
     u: number,
     v: number
   ) => void;
-  onPageHover: (side: 'left' | 'right' | null) => void;
+  onLeafFaceHover: (
+    leafIndex: number,
+    face: 'front' | 'back',
+    u: number,
+    v: number
+  ) => void;
+  onLeafFaceOut: () => void;
 }
 
+const NOOP_RAYCAST = () => null;
 const SHEET_SEGS_X = 24;
 const SHEET_SEGS_Y = 4;
 const SPINE_RIB_OFFSETS = [-0.88, -0.3, 0.3, 0.88] as const;
@@ -115,6 +123,7 @@ function restoreFlatSheetGeometry(
 interface CoverLeafMeshProps {
   leaf: BookLeafRenderItem;
   totalLeaves: number;
+  settledLeafIndex: number | null;
   bookTurnProgressRef: MutableRefObject<number>;
   coverBoardGeo: THREE.BoxGeometry;
   coverFaceGeo: THREE.PlaneGeometry;
@@ -124,12 +133,14 @@ interface CoverLeafMeshProps {
   roughnessMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   onLeafFaceClick: BookMesh3DProps['onLeafFaceClick'];
-  onPageHover: BookMesh3DProps['onPageHover'];
+  onLeafFaceHover: BookMesh3DProps['onLeafFaceHover'];
+  onLeafFaceOut: BookMesh3DProps['onLeafFaceOut'];
 }
 
 function CoverLeafMesh({
   leaf,
   totalLeaves,
+  settledLeafIndex,
   bookTurnProgressRef,
   coverBoardGeo,
   coverFaceGeo,
@@ -139,9 +150,19 @@ function CoverLeafMesh({
   roughnessMap,
   bumpMap,
   onLeafFaceClick,
-  onPageHover,
+  onLeafFaceHover,
+  onLeafFaceOut,
 }: CoverLeafMeshProps) {
   const hingeRef = useRef<THREE.Group>(null);
+
+  const isFrontActive =
+    settledLeafIndex !== null &&
+    ((settledLeafIndex === 0 && leaf.isFrontCover) ||
+      (settledLeafIndex === totalLeaves - 1 && leaf.isBackCover));
+  const isBackActive =
+    settledLeafIndex !== null &&
+    ((settledLeafIndex === totalLeaves && leaf.isBackCover) ||
+      (settledLeafIndex === 1 && leaf.isFrontCover));
 
   useFrame(() => {
     const hinge = hingeRef.current;
@@ -157,14 +178,14 @@ function CoverLeafMesh({
   });
 
   const handleFrontClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!isFrontActive || !event.uv) return;
     event.stopPropagation();
-    if (!event.uv) return;
     onLeafFaceClick(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
   };
 
   const handleBackClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!isBackActive || !event.uv) return;
     event.stopPropagation();
-    if (!event.uv) return;
     onLeafFaceClick(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
   };
 
@@ -173,32 +194,38 @@ function CoverLeafMesh({
       <mesh
         geometry={coverBoardGeo}
         material={leatherMat}
+        raycast={NOOP_RAYCAST}
         castShadow
         receiveShadow
       />
       <mesh
         geometry={cornerCapGeo}
         material={brassMat}
+        raycast={NOOP_RAYCAST}
         position={[BOOK_COVER_W - 0.065, BOOK_COVER_H / 2 - 0.065, 0]}
       />
       <mesh
         geometry={cornerCapGeo}
         material={brassMat}
+        raycast={NOOP_RAYCAST}
         position={[BOOK_COVER_W - 0.065, -BOOK_COVER_H / 2 + 0.065, 0]}
       />
       <mesh
         geometry={coverFaceGeo}
         position={[0, 0, BOOK_COVER_T * 0.5 + 0.0015]}
+        raycast={isFrontActive ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
         castShadow
         receiveShadow
         onClick={handleFrontClick}
         onPointerMove={(event) => {
+          if (!isFrontActive || !event.uv) return;
           event.stopPropagation();
-          onPageHover('right');
+          onLeafFaceHover(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
         }}
         onPointerOut={(event) => {
+          if (!isFrontActive) return;
           event.stopPropagation();
-          onPageHover(null);
+          onLeafFaceOut();
         }}
       >
         <meshStandardMaterial
@@ -214,16 +241,19 @@ function CoverLeafMesh({
       <mesh
         geometry={coverFaceGeo}
         position={[0, 0, -BOOK_COVER_T * 0.5 - 0.0015]}
+        raycast={isBackActive ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
         castShadow
         receiveShadow
         onClick={handleBackClick}
         onPointerMove={(event) => {
+          if (!isBackActive || !event.uv) return;
           event.stopPropagation();
-          onPageHover('left');
+          onLeafFaceHover(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
         }}
         onPointerOut={(event) => {
+          if (!isBackActive) return;
           event.stopPropagation();
-          onPageHover(null);
+          onLeafFaceOut();
         }}
       >
         <meshStandardMaterial
@@ -243,20 +273,31 @@ function CoverLeafMesh({
 interface PaperLeafMeshProps {
   leaf: BookLeafRenderItem;
   totalLeaves: number;
+  settledLeafIndex: number | null;
   bookTurnProgressRef: MutableRefObject<number>;
   onLeafFaceClick: BookMesh3DProps['onLeafFaceClick'];
-  onPageHover: BookMesh3DProps['onPageHover'];
+  onLeafFaceHover: BookMesh3DProps['onLeafFaceHover'];
+  onLeafFaceOut: BookMesh3DProps['onLeafFaceOut'];
 }
 
 function PaperLeafMesh({
   leaf,
   totalLeaves,
+  settledLeafIndex,
   bookTurnProgressRef,
   onLeafFaceClick,
-  onPageHover,
+  onLeafFaceHover,
+  onLeafFaceOut,
 }: PaperLeafMeshProps) {
   const hingeRef = useRef<THREE.Group>(null);
   const wasCurvedRef = useRef(false);
+
+  const isSpreadOpen =
+    settledLeafIndex !== null &&
+    settledLeafIndex >= 1 &&
+    settledLeafIndex <= totalLeaves - 1;
+  const isFrontActive = isSpreadOpen && leaf.leafIndex === settledLeafIndex;
+  const isBackActive = isSpreadOpen && leaf.leafIndex === settledLeafIndex - 1;
 
   const { sheetGeometry, basePositions } = useMemo(() => {
     const geometry = new THREE.PlaneGeometry(
@@ -300,14 +341,14 @@ function PaperLeafMesh({
   });
 
   const handleFrontClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!isFrontActive || !event.uv) return;
     event.stopPropagation();
-    if (!event.uv) return;
     onLeafFaceClick(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
   };
 
   const handleBackClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!isBackActive || !event.uv) return;
     event.stopPropagation();
-    if (!event.uv) return;
     onLeafFaceClick(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
   };
 
@@ -315,16 +356,20 @@ function PaperLeafMesh({
     <group ref={hingeRef} position={[0, 0, 0]}>
       <mesh
         geometry={sheetGeometry}
+        position={[0, 0, 0.0015]}
+        raycast={isFrontActive ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
         castShadow
         receiveShadow
         onClick={handleFrontClick}
         onPointerMove={(event) => {
+          if (!isFrontActive || !event.uv) return;
           event.stopPropagation();
-          onPageHover('right');
+          onLeafFaceHover(leaf.leafIndex, 'front', event.uv.x, event.uv.y);
         }}
         onPointerOut={(event) => {
+          if (!isFrontActive) return;
           event.stopPropagation();
-          onPageHover(null);
+          onLeafFaceOut();
         }}
       >
         <meshStandardMaterial
@@ -336,16 +381,20 @@ function PaperLeafMesh({
       </mesh>
       <mesh
         geometry={sheetGeometry}
+        position={[0, 0, -0.0015]}
+        raycast={isBackActive ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
         castShadow
         receiveShadow
         onClick={handleBackClick}
         onPointerMove={(event) => {
+          if (!isBackActive || !event.uv) return;
           event.stopPropagation();
-          onPageHover('left');
+          onLeafFaceHover(leaf.leafIndex, 'back', 1 - event.uv.x, event.uv.y);
         }}
         onPointerOut={(event) => {
+          if (!isBackActive) return;
           event.stopPropagation();
-          onPageHover(null);
+          onLeafFaceOut();
         }}
       >
         <meshStandardMaterial
@@ -361,9 +410,11 @@ function PaperLeafMesh({
 
 export function BookMesh3D({
   leaves,
+  settledLeafIndex,
   bookTurnProgressRef,
   onLeafFaceClick,
-  onPageHover,
+  onLeafFaceHover,
+  onLeafFaceOut,
 }: BookMesh3DProps) {
   const bookRootRef = useRef<THREE.Group>(null);
   const spineGroupRef = useRef<THREE.Group>(null);
@@ -498,6 +549,7 @@ export function BookMesh3D({
         <mesh
           geometry={geometries.spine}
           material={sharedMaterials.leatherMat}
+          raycast={NOOP_RAYCAST}
           castShadow
           receiveShadow
         />
@@ -508,6 +560,7 @@ export function BookMesh3D({
         ref={gutterMeshRef}
         geometry={geometries.gutterCrease}
         material={sharedMaterials.gutterMat}
+        raycast={NOOP_RAYCAST}
         visible={false}
       />
       <group ref={ringsGroupRef} visible={false}>
@@ -516,6 +569,7 @@ export function BookMesh3D({
             key={yPos}
             geometry={geometries.bindingRing}
             material={sharedMaterials.brassMat}
+            raycast={NOOP_RAYCAST}
             position={[0, yPos, 0]}
             rotation={[Math.PI * 0.5, 0, 0]}
           />
@@ -529,6 +583,7 @@ export function BookMesh3D({
             key={leaf.leafIndex}
             leaf={leaf}
             totalLeaves={totalLeaves}
+            settledLeafIndex={settledLeafIndex}
             bookTurnProgressRef={bookTurnProgressRef}
             coverBoardGeo={geometries.coverBoard}
             coverFaceGeo={geometries.coverFace}
@@ -538,16 +593,19 @@ export function BookMesh3D({
             roughnessMap={leatherPbr.roughnessMap}
             bumpMap={leatherPbr.bumpMap}
             onLeafFaceClick={onLeafFaceClick}
-            onPageHover={onPageHover}
+            onLeafFaceHover={onLeafFaceHover}
+            onLeafFaceOut={onLeafFaceOut}
           />
         ) : (
           <PaperLeafMesh
             key={leaf.leafIndex}
             leaf={leaf}
             totalLeaves={totalLeaves}
+            settledLeafIndex={settledLeafIndex}
             bookTurnProgressRef={bookTurnProgressRef}
             onLeafFaceClick={onLeafFaceClick}
-            onPageHover={onPageHover}
+            onLeafFaceHover={onLeafFaceHover}
+            onLeafFaceOut={onLeafFaceOut}
           />
         )
       )}
