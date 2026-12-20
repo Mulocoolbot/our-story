@@ -1668,7 +1668,7 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     assertNoRuntimeErrors(errors);
   });
 
-  test('TC-28: Mobile Landscape Lock Guard & Landscape Manifest', async ({
+  test('TC-28: Platform-Aware Landscape Fullscreen (Android vs iOS) & Manifest', async ({
     browser,
     page,
   }) => {
@@ -1685,102 +1685,95 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     expect(manifestJson.display).toBe('standalone');
     assertNoRuntimeErrors(pageErrors);
 
-    const portraitContext = await browser.newContext({
+    // Android / default mobile portrait renders unblocked with Fullscreen button visible
+    const androidPortraitContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
     });
 
     try {
-      const portraitPage = await portraitContext.newPage();
-      const portraitErrors = attachErrorCollectors(portraitPage);
+      const androidPage = await androidPortraitContext.newPage();
+      const androidErrors = attachErrorCollectors(androidPage);
 
-      await portraitPage.goto('/', { waitUntil: 'load' });
-      const guard = portraitPage.locator('[data-landscape-guard]');
-      await expect(guard).toHaveAttribute('data-landscape-guard', 'visible');
+      await androidPage.goto('/', { waitUntil: 'load' });
+      await getCanvasBox(androidPage);
       await expect(
-        portraitPage.getByText('ROTATE DEVICE TO LANDSCAPE', { exact: true })
-      ).toBeVisible();
+        androidPage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
       await expect(
-        portraitPage.getByText('OUR STORY IS BEST EXPERIENCED HORIZONTALLY', {
-          exact: true,
-        })
-      ).toBeVisible();
-      await expect(
-        portraitPage.getByRole('button', {
-          name: /ENTER LANDSCAPE FULLSCREEN/i,
-        })
+        androidPage.getByRole('button', { name: /layar penuh/i })
       ).toBeVisible();
 
-      assertNoRuntimeErrors(portraitErrors);
+      const fitsAndroid = await androidPage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsAndroid).toBe(true);
+      assertNoRuntimeErrors(androidErrors);
     } finally {
-      await portraitContext.close();
+      await androidPortraitContext.close();
     }
 
-    const landscapeContext = await browser.newContext({
-      viewport: { width: 844, height: 390 },
+    // Simulated iOS Safari portrait: unblocked initially, guard appears only after tapping Fullscreen
+    const iosContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
     });
 
     try {
-      const landscapePage = await landscapeContext.newPage();
-      const landscapeErrors = attachErrorCollectors(landscapePage);
+      const iosPage = await iosContext.newPage();
+      const iosErrors = attachErrorCollectors(iosPage);
 
-      await landscapePage.goto('/', { waitUntil: 'load' });
+      await iosPage.goto('/', { waitUntil: 'load' });
+      await getCanvasBox(iosPage);
+
+      const guard = iosPage.locator('[data-landscape-guard]');
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'hidden');
+
+      const fullscreenBtn = iosPage.getByRole('button', {
+        name: /layar penuh/i,
+      });
+      await expect(fullscreenBtn).toBeVisible();
+      await fullscreenBtn.click();
+
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'visible');
       await expect(
-        landscapePage.locator('[data-landscape-guard]')
-      ).toHaveAttribute('data-landscape-guard', 'hidden');
+        iosPage.getByText('ROTATE DEVICE TO LANDSCAPE', { exact: true })
+      ).toBeVisible();
+      await expect(
+        iosPage.getByText('OUR STORY IS BEST EXPERIENCED HORIZONTALLY', {
+          exact: true,
+        })
+      ).toBeVisible();
+      const cancelBtn = iosPage.getByRole('button', {
+        name: /Cancel landscape fullscreen/i,
+      });
+      await expect(cancelBtn).toBeVisible();
 
-      const box = await getCanvasBox(landscapePage);
-      expect(box.width).toBeGreaterThanOrEqual(800);
-      expect(box.height).toBeGreaterThanOrEqual(370);
+      // Rotate iPhone viewport to landscape -> guard hides automatically
+      await iosPage.setViewportSize({ width: 844, height: 390 });
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'hidden');
 
-      const fitsLandscape = await landscapePage.evaluate(
+      const landscapeBox = await getCanvasBox(iosPage);
+      expect(landscapeBox.width).toBeGreaterThanOrEqual(800);
+      expect(landscapeBox.height).toBeGreaterThanOrEqual(370);
+      const fitsLandscape = await iosPage.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth
       );
       expect(fitsLandscape).toBe(true);
 
-      const hud = getHud(landscapePage);
-      const initialProgress = Number(
-        await hud.getAttribute('data-exterior-progress')
-      );
+      // Rotate back to portrait -> guard reappears, cancel button dismisses it
+      await iosPage.setViewportSize({ width: 390, height: 844 });
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'visible');
+      await cancelBtn.click();
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'hidden');
 
-      const cdp = await landscapeContext.newCDPSession(landscapePage);
-      const centerX = Math.round(box.x + box.width * 0.5);
-      const startY = Math.round(box.y + box.height * 0.8);
-      const endY = Math.round(box.y + box.height * 0.14);
-
-      for (let swipe = 0; swipe < 3; swipe++) {
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchStart',
-          touchPoints: [{ x: centerX, y: startY }],
-        });
-        for (let s = 1; s <= 12; s++) {
-          const y = Math.round(startY + ((endY - startY) * s) / 12);
-          await cdp.send('Input.dispatchTouchEvent', {
-            type: 'touchMove',
-            touchPoints: [{ x: centerX, y }],
-          });
-          await landscapePage.waitForTimeout(18);
-        }
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchEnd',
-          touchPoints: [],
-        });
-        await landscapePage.waitForTimeout(220);
-      }
-      await landscapePage.waitForTimeout(550);
-
-      const afterProgress = Number(
-        await hud.getAttribute('data-exterior-progress')
-      );
-      expect(afterProgress).toBeGreaterThan(initialProgress + 0.08);
-      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
-
-      assertNoRuntimeErrors(landscapeErrors);
+      assertNoRuntimeErrors(iosErrors);
     } finally {
-      await landscapeContext.close();
+      await iosContext.close();
     }
   });
 

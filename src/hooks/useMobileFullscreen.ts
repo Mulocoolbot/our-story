@@ -1,6 +1,14 @@
 'use client';
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import {
+  isIOSDevice,
+  isMobileTouchDevice,
+  requestNativeLandscapeFullscreen,
+  supportsNativeLandscapeLock,
+  unlockScreenOrientation,
+} from '@/lib/devicePlatform';
+import { useMuseumStore } from '@/store/useMuseumStore';
 
 interface NavigatorStandalone extends Navigator {
   standalone?: boolean;
@@ -18,14 +26,6 @@ function getCanFullscreenSnapshot(): boolean {
     return false;
   }
 
-  const root = document.documentElement;
-  const supportsApi =
-    typeof root.requestFullscreen === 'function' &&
-    document.fullscreenEnabled !== false;
-  if (!supportsApi) {
-    return false;
-  }
-
   const nav = window.navigator as NavigatorStandalone;
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches ||
@@ -35,9 +35,19 @@ function getCanFullscreenSnapshot(): boolean {
     return false;
   }
 
+  const isMobileViewport =
+    isMobileTouchDevice() || window.matchMedia('(max-width: 767px)').matches;
+  if (!isMobileViewport) {
+    return false;
+  }
+
+  if (isIOSDevice()) {
+    return true;
+  }
+
   return (
-    window.matchMedia('(pointer: coarse)').matches ||
-    window.matchMedia('(max-width: 767px)').matches
+    typeof document.documentElement.requestFullscreen === 'function' &&
+    document.fullscreenEnabled !== false
   );
 }
 
@@ -82,6 +92,10 @@ function subscribeIsFullscreen(onStoreChange: () => void): () => void {
   };
 }
 
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
 function getServerSnapshot(): boolean {
   return false;
 }
@@ -92,27 +106,79 @@ export function useMobileFullscreen() {
     getCanFullscreenSnapshot,
     getServerSnapshot
   );
-  const isFullscreen = useSyncExternalStore(
+  const isNativeFullscreen = useSyncExternalStore(
     subscribeIsFullscreen,
     getIsFullscreenSnapshot,
     getServerSnapshot
   );
+  const isIOS = useSyncExternalStore(
+    subscribeNoop,
+    isIOSDevice,
+    getServerSnapshot
+  );
+
+  const iosFullscreenRequested = useMuseumStore(
+    (state) => state.iosFullscreenRequested
+  );
+  const toggleIosFullscreenRequested = useMuseumStore(
+    (state) => state.toggleIosFullscreenRequested
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        unlockScreenOrientation();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, []);
 
   const toggleFullscreen = useCallback(async () => {
     if (typeof document === 'undefined') {
       return;
     }
 
+    if (isIOSDevice()) {
+      toggleIosFullscreenRequested();
+      return;
+    }
+
+    if (supportsNativeLandscapeLock()) {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+          unlockScreenOrientation();
+        } else {
+          await requestNativeLandscapeFullscreen();
+        }
+      } catch {
+        // Ignore fullscreen rejection when blocked by browser gesture/policy constraints.
+      }
+      return;
+    }
+
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else if (typeof document.documentElement.requestFullscreen === 'function') {
+      } else if (
+        typeof document.documentElement.requestFullscreen === 'function'
+      ) {
         await document.documentElement.requestFullscreen();
       }
     } catch {
       // Ignore fullscreen rejection when blocked by browser gesture/policy constraints.
     }
-  }, []);
+  }, [toggleIosFullscreenRequested]);
+
+  const isFullscreen = isIOS ? iosFullscreenRequested : isNativeFullscreen;
 
   return {
     canFullscreen,

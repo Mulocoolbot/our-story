@@ -72,6 +72,7 @@ export interface MuseumState {
   visibleZones: string[];
   isMuted: boolean;
   audioReady: boolean;
+  iosFullscreenRequested: boolean;
 
   // Legacy Sprint 1 fields retained until HUD & Canvas integration steps complete
   hasEntered: boolean;
@@ -116,6 +117,8 @@ export interface MuseumState {
   toggleMute: () => void;
   setMuted: (muted: boolean) => void;
   setAudioReady: (ready: boolean) => void;
+  setIosFullscreenRequested: (requested: boolean) => void;
+  toggleIosFullscreenRequested: () => void;
   enterMuseum: () => void;
   setActiveRoomId: (roomId: string | null) => void;
   setScrollProgress: (progress: number) => void;
@@ -261,6 +264,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
   visibleZones: ['exterior', 'hub'],
   isMuted: false,
   audioReady: false,
+  iosFullscreenRequested: false,
   hasEntered: false,
   scrollProgress: 0,
 
@@ -761,6 +765,14 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
     set((state) => ({
       audioReady: ready,
       hasInteractedAudio: state.hasInteractedAudio || ready,
+    })),
+
+  setIosFullscreenRequested: (requested: boolean) =>
+    set({ iosFullscreenRequested: requested }),
+
+  toggleIosFullscreenRequested: () =>
+    set((state) => ({
+      iosFullscreenRequested: !state.iosFullscreenRequested,
     })),
 
   enterMuseum: () => set({ hasEntered: true, hasInteractedAudio: true }),

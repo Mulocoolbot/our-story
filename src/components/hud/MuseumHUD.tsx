@@ -194,6 +194,7 @@ export function MuseumHUD() {
           {canFullscreen ? (
             <button
               type="button"
+              data-fullscreen-toggle="true"
               onClick={() => void toggleFullscreen()}
               aria-label={
                 isFullscreen
