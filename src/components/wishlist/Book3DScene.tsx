@@ -8,6 +8,7 @@ import {
   useState,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { AdaptiveDpr } from '@react-three/drei';
@@ -17,8 +18,6 @@ import {
   BOOK_DEFAULT_MAX_TEXT_WIDTH,
   getSpreadIndexForPage,
   paginateWishlistBook,
-  type BookEntryRegion,
-  type BookPageModel,
 } from '@/lib/bookPagination';
 import {
   BookPageTextureCache,
@@ -32,9 +31,27 @@ import {
   BOOK_PAGE_W,
   BookMesh3D,
   LEAF_Z_STEP,
+  computeBookCenterX,
   type BookLeafRenderItem,
 } from '@/components/wishlist/BookMesh3D';
 import { QuillPen3D } from '@/components/wishlist/QuillPen3D';
+
+export interface ProjectedRowHitbox {
+  key: string;
+  entryId: string;
+  title: string;
+  side: 'left' | 'right';
+  pageIndex: number;
+  pageNumber: number;
+  startLine: number;
+  endLine: number;
+  yNormStart: number;
+  yNormEnd: number;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+}
 
 export type BookFocusMode =
   | {
@@ -47,6 +64,7 @@ export type BookFocusMode =
   | {
       type: 'inspect-entry';
       entryId: string;
+      side: 'left' | 'right';
       pageIndex: number;
       pageNumber: number;
       startLine: number;
@@ -58,6 +76,7 @@ export type BookFocusMode =
 export interface Book3DController {
   flipPage: (direction: 'next' | 'prev') => void;
   jumpToSpread: (targetCursor: number) => void;
+  cancelDrag: () => void;
 }
 
 interface Book3DSceneProps {
@@ -68,7 +87,9 @@ interface Book3DSceneProps {
   controllerRef: MutableRefObject<Book3DController | null>;
   onFlipSound: () => void;
   onFocusModeChange: (nextMode: BookFocusMode | null) => void;
+  onRowHitboxesChange: (hitboxes: ProjectedRowHitbox[]) => void;
   onClosedComplete: () => void;
+  children?: ReactNode;
 }
 
 interface BookMotionRuntime {
@@ -88,49 +109,52 @@ interface PointerDragSession {
   lastX: number;
   lastTime: number;
   velocityX: number;
+  captured: boolean;
 }
 
 const COVER_HOLD_SECONDS = 0.45;
 const DRAG_DEADZONE_PX = 12;
-const ENTRY_HIT_Y_TOLERANCE = 0.02;
-const OUTER_FLIP_EDGE_LEFT = 0.1;
-const OUTER_FLIP_EDGE_RIGHT = 0.9;
 const FLICK_VEL_THRESHOLD = 0.45;
 const SPRING_OMEGA = 9.2;
 const SPRING_DAMPING = 2 * 0.96 * SPRING_OMEGA;
 const OPEN_STAGE_TILT_X = -0.14;
-
-function findEntryRegionAtYNorm(
-  page: BookPageModel,
-  yNorm: number,
-  tolerance = ENTRY_HIT_Y_TOLERANCE
-): BookEntryRegion | null {
-  if (page.kind !== 'content' || page.entryRegions.length === 0) {
-    return null;
-  }
-
-  let bestRegion: BookEntryRegion | null = null;
-  let bestDist = Infinity;
-
-  for (const region of page.entryRegions) {
-    if (
-      yNorm >= region.yNormStart - tolerance &&
-      yNorm <= region.yNormEnd + tolerance
-    ) {
-      const center = (region.yNormStart + region.yNormEnd) * 0.5;
-      const dist = Math.abs(yNorm - center);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestRegion = region;
-      }
-    }
-  }
-
-  return bestRegion;
-}
+const OPEN_LEAF_ROT_Y = -Math.PI * 0.985;
+const ROW_HITBOX_U_MIN = 0.06;
+const ROW_HITBOX_U_MAX = 0.94;
+const HITBOX_EPSILON_PCT = 0.25;
 
 const _cameraLookCurrent = new THREE.Vector3(0, -0.02, 0);
 const _cameraLookDesired = new THREE.Vector3(0, -0.02, 0);
+const _projTL = new THREE.Vector3();
+const _projTR = new THREE.Vector3();
+const _projBL = new THREE.Vector3();
+const _projBR = new THREE.Vector3();
+
+function haveHitboxesChanged(
+  prev: readonly ProjectedRowHitbox[],
+  next: readonly ProjectedRowHitbox[]
+): boolean {
+  if (prev.length !== next.length) {
+    return true;
+  }
+
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.key !== b.key ||
+      a.title !== b.title ||
+      Math.abs(a.leftPct - b.leftPct) > HITBOX_EPSILON_PCT ||
+      Math.abs(a.topPct - b.topPct) > HITBOX_EPSILON_PCT ||
+      Math.abs(a.widthPct - b.widthPct) > HITBOX_EPSILON_PCT ||
+      Math.abs(a.heightPct - b.heightPct) > HITBOX_EPSILON_PCT
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function getFocusPageCoordinates(
   focusMode: BookFocusMode,
@@ -142,7 +166,10 @@ function getFocusPageCoordinates(
   worldY: number;
   worldZ: number;
 } {
-  const isLeft = focusMode.pageIndex % 2 === 1;
+  const isLeft =
+    focusMode.type === 'inspect-entry'
+      ? focusMode.side === 'left'
+      : focusMode.pageIndex % 2 === 1;
   const localX = isLeft ? -BOOK_PAGE_W * 0.5 : BOOK_PAGE_W * 0.5;
   const yNorm =
     focusMode.type === 'create'
@@ -223,10 +250,11 @@ function integrateMagneticSpring(
   }
 }
 
-interface BookStageContentProps extends Book3DSceneProps {
+interface BookStageContentProps extends Omit<Book3DSceneProps, 'children'> {
   fonts: BookFontSet;
   motionRef: MutableRefObject<BookMotionRuntime>;
   bookTurnProgressRef: MutableRefObject<number>;
+  cancelDrag: () => void;
 }
 
 function BookStageContent({
@@ -238,8 +266,10 @@ function BookStageContent({
   fonts,
   motionRef,
   bookTurnProgressRef,
+  cancelDrag,
   onFlipSound,
   onFocusModeChange,
+  onRowHitboxesChange,
   onClosedComplete,
 }: BookStageContentProps) {
   const { camera, size } = useThree();
@@ -248,12 +278,17 @@ function BookStageContent({
   const isBookOpenRef = useRef(false);
   const [settledLeafIndex, setSettledLeafIndex] = useState<number | null>(0);
   const settledLeafRef = useRef<number | null>(0);
+  const lastHitboxesRef = useRef<ProjectedRowHitbox[]>([]);
 
   const openTimerRef = useRef(0);
   const closeSignaledRef = useRef(false);
 
   const measureWidth = useMemo(() => createBookTextMeasurer(), []);
   const textureCache = useMemo(() => new BookPageTextureCache(), []);
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items]
+  );
   const pagination = useMemo(
     () =>
       paginateWishlistBook(
@@ -317,8 +352,10 @@ function BookStageContent({
   useEffect(() => {
     return () => {
       textureCache.disposeAll();
+      lastHitboxesRef.current = [];
+      onRowHitboxesChange([]);
     };
-  }, [textureCache]);
+  }, [textureCache, onRowHitboxesChange]);
 
   const flipPage = useCallback(
     (direction: 'next' | 'prev') => {
@@ -352,11 +389,12 @@ function BookStageContent({
           totalLeaves
         );
       },
+      cancelDrag,
     };
     return () => {
       controllerRef.current = null;
     };
-  }, [controllerRef, flipPage, totalLeaves, motionRef]);
+  }, [controllerRef, flipPage, totalLeaves, motionRef, cancelDrag]);
 
   useFrame((_, delta) => {
     const safeDelta = Math.min(delta, 0.05);
@@ -418,6 +456,122 @@ function BookStageContent({
         targetStageRotX,
         posAlpha
       );
+
+      const canShowHitboxes =
+        !motion.isDragging &&
+        focusMode === null &&
+        nearestLeaf >= 1 &&
+        nearestLeaf <= totalLeaves - 1 &&
+        Math.abs(motion.progress - nearestLeaf) < 0.04;
+
+      if (!canShowHitboxes) {
+        if (lastHitboxesRef.current.length > 0) {
+          lastHitboxesRef.current = [];
+          onRowHitboxesChange([]);
+        }
+      } else {
+        stage.updateMatrixWorld();
+        const centerX = computeBookCenterX(motion.progress, totalLeaves);
+        const cosT = Math.cos(OPEN_LEAF_ROT_Y);
+        const sinT = Math.sin(OPEN_LEAF_ROT_Y);
+        const nextHitboxes: ProjectedRowHitbox[] = [];
+
+        const activeSlots: Array<{
+          leafIndex: number;
+          side: 'left' | 'right';
+        }> = [
+          { leafIndex: nearestLeaf - 1, side: 'left' },
+          { leafIndex: nearestLeaf, side: 'right' },
+        ];
+
+        for (const slot of activeSlots) {
+          const leaf = pagination.leaves[slot.leafIndex];
+          const page = slot.side === 'left' ? leaf?.back : leaf?.front;
+          if (!page || page.kind !== 'content' || page.entryRegions.length === 0) {
+            continue;
+          }
+
+          let xLeft: number;
+          let xRight: number;
+          let zLeft: number;
+          let zRight: number;
+
+          if (slot.side === 'right') {
+            const leafZ = (totalLeaves - 1 - slot.leafIndex) * LEAF_Z_STEP + 0.0015;
+            xLeft = centerX + ROW_HITBOX_U_MIN * BOOK_PAGE_W;
+            xRight = centerX + ROW_HITBOX_U_MAX * BOOK_PAGE_W;
+            zLeft = leafZ;
+            zRight = leafZ;
+          } else {
+            const leafZ = slot.leafIndex * LEAF_Z_STEP;
+            const localXLeft = (1 - ROW_HITBOX_U_MIN) * BOOK_PAGE_W;
+            const localXRight = (1 - ROW_HITBOX_U_MAX) * BOOK_PAGE_W;
+            xLeft = centerX + localXLeft * cosT - 0.0015 * sinT;
+            zLeft = leafZ - localXLeft * sinT - 0.0015 * cosT;
+            xRight = centerX + localXRight * cosT - 0.0015 * sinT;
+            zRight = leafZ - localXRight * sinT - 0.0015 * cosT;
+          }
+
+          for (const region of page.entryRegions) {
+            const yTop = (0.5 - region.yNormStart) * BOOK_PAGE_H;
+            const yBot = (0.5 - region.yNormEnd) * BOOK_PAGE_H;
+
+            _projTL.set(xLeft, yTop, zLeft);
+            _projTR.set(xRight, yTop, zRight);
+            _projBL.set(xLeft, yBot, zLeft);
+            _projBR.set(xRight, yBot, zRight);
+
+            stage.localToWorld(_projTL).project(camera);
+            stage.localToWorld(_projTR).project(camera);
+            stage.localToWorld(_projBL).project(camera);
+            stage.localToWorld(_projBR).project(camera);
+
+            const minNdcX = Math.min(_projTL.x, _projTR.x, _projBL.x, _projBR.x);
+            const maxNdcX = Math.max(_projTL.x, _projTR.x, _projBL.x, _projBR.x);
+            const minNdcY = Math.min(_projTL.y, _projTR.y, _projBL.y, _projBR.y);
+            const maxNdcY = Math.max(_projTL.y, _projTR.y, _projBL.y, _projBR.y);
+
+            const rawLeft = ((minNdcX + 1) * 0.5) * 100;
+            const rawRight = ((maxNdcX + 1) * 0.5) * 100;
+            const rawTop = ((1 - maxNdcY) * 0.5) * 100;
+            const rawBottom = ((1 - minNdcY) * 0.5) * 100;
+
+            const leftPct = THREE.MathUtils.clamp(rawLeft, 0, 100);
+            const topPct = THREE.MathUtils.clamp(rawTop, 0, 100);
+            const rightPct = THREE.MathUtils.clamp(rawRight, 0, 100);
+            const bottomPct = THREE.MathUtils.clamp(rawBottom, 0, 100);
+            const widthPct = Math.max(0, rightPct - leftPct);
+            const heightPct = Math.max(0, bottomPct - topPct);
+
+            if (widthPct <= 0.5 || heightPct <= 0.5) {
+              continue;
+            }
+
+            const itemTitle = itemsById.get(region.entryId)?.title ?? 'Wishlist item';
+            nextHitboxes.push({
+              key: `${page.pageKey}:${region.entryId}:${region.startLine}`,
+              entryId: region.entryId,
+              title: itemTitle,
+              side: slot.side,
+              pageIndex: page.pageIndex,
+              pageNumber: page.pageNumber ?? 1,
+              startLine: region.startLine,
+              endLine: region.endLine,
+              yNormStart: region.yNormStart,
+              yNormEnd: region.yNormEnd,
+              leftPct,
+              topPct,
+              widthPct,
+              heightPct,
+            });
+          }
+        }
+
+        if (haveHitboxesChanged(lastHitboxesRef.current, nextHitboxes)) {
+          lastHitboxesRef.current = nextHitboxes;
+          onRowHitboxesChange(nextHitboxes);
+        }
+      }
     } else {
       const closeAlpha = 1 - Math.exp(-8.5 * safeDelta);
       const posAlpha = 1 - Math.exp(-6.5 * safeDelta);
@@ -435,6 +589,10 @@ function BookStageContent({
       if (settledLeafRef.current !== null) {
         settledLeafRef.current = null;
         setSettledLeafIndex(null);
+      }
+      if (lastHitboxesRef.current.length > 0) {
+        lastHitboxesRef.current = [];
+        onRowHitboxesChange([]);
       }
 
       const aspect = size.width / Math.max(1, size.height);
@@ -501,8 +659,8 @@ function BookStageContent({
     onFocusModeChange,
   ]);
 
-  const handleLeafFaceClick = useCallback(
-    (leafIndex: number, face: 'front' | 'back', u: number, v: number) => {
+  const handleCoverFaceClick = useCallback(
+    (leafIndex: number, face: 'front' | 'back') => {
       const motion = motionRef.current;
       if (
         motion.didDrag ||
@@ -522,10 +680,7 @@ function BookStageContent({
         motion.hasUserInteracted = true;
         motion.target = 1;
         onFlipSound();
-        return;
-      }
-
-      if (
+      } else if (
         settled === totalLeaves &&
         leafIndex === totalLeaves - 1 &&
         face === 'back'
@@ -533,109 +688,18 @@ function BookStageContent({
         motion.hasUserInteracted = true;
         motion.target = totalLeaves - 1;
         onFlipSound();
-        return;
-      }
-
-      if (settled >= 1 && settled <= totalLeaves - 1) {
-        const isLeftFace = leafIndex === settled - 1 && face === 'back';
-        const isRightFace = leafIndex === settled && face === 'front';
-        if (!isLeftFace && !isRightFace) return;
-
-        const page = isLeftFace
-          ? pagination.leaves[leafIndex]?.back
-          : pagination.leaves[leafIndex]?.front;
-        if (!page) return;
-
-        if (page.kind === 'content' && page.entryRegions.length > 0) {
-          const yNorm = 1 - THREE.MathUtils.clamp(v, 0, 1);
-          const matchedRegion = findEntryRegionAtYNorm(page, yNorm);
-
-          if (matchedRegion) {
-            onFlipSound();
-            onFocusModeChange({
-              type: 'inspect-entry',
-              entryId: matchedRegion.entryId,
-              pageIndex: page.pageIndex,
-              pageNumber: page.pageNumber ?? 1,
-              startLine: matchedRegion.startLine,
-              endLine: matchedRegion.endLine,
-              yNormStart: matchedRegion.yNormStart,
-              yNormEnd: matchedRegion.yNormEnd,
-            });
-            return;
-          }
-        }
-
-        // Only flip via click on extreme outer corners; center clicks are reserved for entries.
-        if (isLeftFace && u < OUTER_FLIP_EDGE_LEFT) {
-          flipPage('prev');
-        } else if (isRightFace && u > OUTER_FLIP_EDGE_RIGHT) {
-          flipPage('next');
-        }
       }
     },
-    [
-      motionRef,
-      isClosing,
-      focusMode,
-      totalLeaves,
-      pagination.leaves,
-      onFlipSound,
-      onFocusModeChange,
-      flipPage,
-    ]
+    [motionRef, isClosing, focusMode, totalLeaves, onFlipSound]
   );
 
-  const handleLeafFaceHover = useCallback(
-    (leafIndex: number, face: 'front' | 'back', u: number, v: number) => {
-      const motion = motionRef.current;
-      if (motion.isDragging || focusMode !== null) return;
-
-      const settled = Math.round(motion.progress);
-      if (Math.abs(motion.progress - settled) > 0.12) {
-        document.body.style.cursor = 'auto';
-        return;
-      }
-
-      if (
-        (settled === 0 && leafIndex === 0 && face === 'front') ||
-        (settled === totalLeaves &&
-          leafIndex === totalLeaves - 1 &&
-          face === 'back')
-      ) {
-        document.body.style.cursor = 'pointer';
-        return;
-      }
-
-      const isLeftFace = leafIndex === settled - 1 && face === 'back';
-      const isRightFace = leafIndex === settled && face === 'front';
-      if (!isLeftFace && !isRightFace) {
-        document.body.style.cursor = 'auto';
-        return;
-      }
-
-      const page = isLeftFace
-        ? pagination.leaves[leafIndex]?.back
-        : pagination.leaves[leafIndex]?.front;
-
-      const yNorm = 1 - THREE.MathUtils.clamp(v, 0, 1);
-      const isOverEntry =
-        Boolean(page) && findEntryRegionAtYNorm(page, yNorm) !== null;
-      const isOverOuterEdge =
-        (isLeftFace && u < OUTER_FLIP_EDGE_LEFT) ||
-        (isRightFace && u > OUTER_FLIP_EDGE_RIGHT);
-
-      document.body.style.cursor =
-        isOverEntry || isOverOuterEdge ? 'pointer' : 'auto';
+  const handleCoverHover = useCallback(
+    (hovered: boolean) => {
+      if (motionRef.current.isDragging || focusMode !== null) return;
+      document.body.style.cursor = hovered ? 'pointer' : 'auto';
     },
-    [motionRef, focusMode, totalLeaves, pagination.leaves]
+    [motionRef, focusMode]
   );
-
-  const handleLeafFaceOut = useCallback(() => {
-    if (!motionRef.current.isDragging) {
-      document.body.style.cursor = 'auto';
-    }
-  }, [motionRef]);
 
   return (
     <>
@@ -680,9 +744,8 @@ function BookStageContent({
           leaves={leafRenderItems}
           settledLeafIndex={settledLeafIndex}
           bookTurnProgressRef={bookTurnProgressRef}
-          onLeafFaceClick={handleLeafFaceClick}
-          onLeafFaceHover={handleLeafFaceHover}
-          onLeafFaceOut={handleLeafFaceOut}
+          onCoverFaceClick={handleCoverFaceClick}
+          onCoverHover={handleCoverHover}
         />
       </group>
     </>
@@ -690,7 +753,7 @@ function BookStageContent({
 }
 
 export function Book3DScene(props: Book3DSceneProps) {
-  const { focusMode, isClosing, onFlipSound } = props;
+  const { focusMode, isClosing, onFlipSound, children } = props;
   const [fonts, setFonts] = useState<BookFontSet>(() => resolveBookFonts());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -707,6 +770,21 @@ export function Book3DScene(props: Book3DSceneProps) {
     hasUserInteracted: false,
     totalLeaves: 3,
   });
+
+  const cancelDrag = useCallback(() => {
+    const session = dragSessionRef.current;
+    dragSessionRef.current = null;
+    if (session?.captured) {
+      try {
+        containerRef.current?.releasePointerCapture(session.pointerId);
+      } catch {
+        // Ignore if pointer capture is already released.
+      }
+    }
+    motionRef.current.isDragging = false;
+    motionRef.current.didDrag = false;
+    document.body.style.cursor = 'auto';
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -750,6 +828,16 @@ export function Book3DScene(props: Book3DSceneProps) {
         motion.hasUserInteracted = true;
         motion.velocity = 0;
         document.body.style.cursor = 'grabbing';
+
+        // Defer pointer capture until drag threshold is crossed so child row taps keep pointerup.
+        if (!session.captured) {
+          try {
+            containerRef.current?.setPointerCapture(event.pointerId);
+            session.captured = true;
+          } catch {
+            // Ignore capture failure on unsupported pointers.
+          }
+        }
       }
 
       if (!motion.isDragging) return;
@@ -776,8 +864,16 @@ export function Book3DScene(props: Book3DSceneProps) {
       if (!session || event.pointerId !== session.pointerId) return;
 
       dragSessionRef.current = null;
-      const motion = motionRef.current;
 
+      if (session.captured) {
+        try {
+          containerRef.current?.releasePointerCapture(event.pointerId);
+        } catch {
+          // Ignore if pointer capture is already released.
+        }
+      }
+
+      const motion = motionRef.current;
       if (!motion.isDragging) {
         return;
       }
@@ -852,6 +948,7 @@ export function Book3DScene(props: Book3DSceneProps) {
       lastX: event.clientX,
       lastTime: performance.now(),
       velocityX: 0,
+      captured: false,
     };
   };
 
@@ -895,7 +992,7 @@ export function Book3DScene(props: Book3DSceneProps) {
     <div
       ref={containerRef}
       onPointerDown={handleContainerPointerDown}
-      className="h-full w-full touch-none"
+      className="relative h-full w-full touch-none"
     >
       <Canvas
         className="h-full w-full touch-none"
@@ -917,12 +1014,22 @@ export function Book3DScene(props: Book3DSceneProps) {
         onCreated={handleCreated}
       >
         <BookStageContent
-          {...props}
+          items={props.items}
+          isLoading={props.isLoading}
+          focusMode={props.focusMode}
+          isClosing={props.isClosing}
+          controllerRef={props.controllerRef}
+          onFlipSound={props.onFlipSound}
+          onFocusModeChange={props.onFocusModeChange}
+          onRowHitboxesChange={props.onRowHitboxesChange}
+          onClosedComplete={props.onClosedComplete}
           fonts={fonts}
           motionRef={motionRef}
           bookTurnProgressRef={bookTurnProgressRef}
+          cancelDrag={cancelDrag}
         />
       </Canvas>
+      {children}
     </div>
   );
 }

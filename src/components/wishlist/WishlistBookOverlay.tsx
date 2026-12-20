@@ -9,8 +9,11 @@ import {
   Book3DScene,
   type Book3DController,
   type BookFocusMode,
+  type ProjectedRowHitbox,
 } from '@/components/wishlist/Book3DScene';
 import { BookFocusWorkingZone } from '@/components/wishlist/BookFocusWorkingZone';
+
+const ROW_TAP_MAX_DISTANCE_PX = 12;
 
 function WishlistBookStage() {
   const wishlistItems = useMuseumStore((state) => state.wishlistItems);
@@ -32,14 +35,21 @@ function WishlistBookStage() {
   );
 
   const [focusMode, setFocusMode] = useState<BookFocusMode | null>(null);
+  const [rowHitboxes, setRowHitboxes] = useState<ProjectedRowHitbox[]>([]);
   const [isClosing, setIsClosing] = useState(false);
 
   const controllerRef = useRef<Book3DController | null>(null);
+  const rowPointerStartRef = useRef<{
+    x: number;
+    y: number;
+    key: string;
+  } | null>(null);
 
   const triggerClose = useCallback(() => {
     if (isClosing) return;
     audioManager.playArtifactClick();
     setFocusMode(null);
+    setRowHitboxes([]);
     setIsClosing(true);
   }, [isClosing]);
 
@@ -50,6 +60,22 @@ function WishlistBookStage() {
 
   const handleFlipSound = useCallback(() => {
     audioManager.playArtifactClick();
+  }, []);
+
+  const openEntryFocus = useCallback((hitbox: ProjectedRowHitbox) => {
+    controllerRef.current?.cancelDrag();
+    audioManager.playArtifactClick();
+    setFocusMode({
+      type: 'inspect-entry',
+      entryId: hitbox.entryId,
+      side: hitbox.side,
+      pageIndex: hitbox.pageIndex,
+      pageNumber: hitbox.pageNumber,
+      startLine: hitbox.startLine,
+      endLine: hitbox.endLine,
+      yNormStart: hitbox.yNormStart,
+      yNormEnd: hitbox.yNormEnd,
+    });
   }, []);
 
   useEffect(() => {
@@ -148,8 +174,59 @@ function WishlistBookStage() {
           controllerRef={controllerRef}
           onFlipSound={handleFlipSound}
           onFocusModeChange={setFocusMode}
+          onRowHitboxesChange={setRowHitboxes}
           onClosedComplete={closeWishlistBook}
-        />
+        >
+          {focusMode === null && !isClosing && rowHitboxes.length > 0 ? (
+            <div className="pointer-events-none fixed inset-0 z-20">
+              {rowHitboxes.map((hitbox) => (
+                <button
+                  key={hitbox.key}
+                  type="button"
+                  data-wishlist-row-hitbox={hitbox.entryId}
+                  aria-label={`Inspect wish: ${hitbox.title}`}
+                  style={{
+                    left: `${hitbox.leftPct}%`,
+                    top: `${hitbox.topPct}%`,
+                    width: `${hitbox.widthPct}%`,
+                    height: `${hitbox.heightPct}%`,
+                  }}
+                  onPointerDown={(event) => {
+                    // Do not stopPropagation so Hold & Slide starting on a row bubbles into Book3DScene drag.
+                    rowPointerStartRef.current = {
+                      x: event.clientX,
+                      y: event.clientY,
+                      key: hitbox.key,
+                    };
+                  }}
+                  onPointerUp={(event) => {
+                    const start = rowPointerStartRef.current;
+                    rowPointerStartRef.current = null;
+                    if (!start || start.key !== hitbox.key) return;
+                    const dist = Math.hypot(
+                      event.clientX - start.x,
+                      event.clientY - start.y
+                    );
+                    if (dist <= ROW_TAP_MAX_DISTANCE_PX) {
+                      event.stopPropagation();
+                      openEntryFocus(hitbox);
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    rowPointerStartRef.current = null;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openEntryFocus(hitbox);
+                    }
+                  }}
+                  className="pointer-events-auto absolute touch-none cursor-pointer border-0 bg-transparent transition-colors duration-150 hover:bg-[#A68A64]/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A68A64]/70"
+                />
+              ))}
+            </div>
+          ) : null}
+        </Book3DScene>
       </div>
 
       {!isClosing ? (
