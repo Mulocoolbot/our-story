@@ -466,23 +466,92 @@ def _get_mix_socket(node: bpy.types.Node, identifier: str, is_output: bool = Fal
     raise KeyError(f"Socket '{identifier}' not found on node '{node.name}'")
 
 
+def apply_world_box_uv(
+    obj: bpy.types.Object,
+    uv_name: str = "UVMap_Tile",
+    tile_meters: float = 2.0,
+) -> bpy.types.MeshUVLoopLayer:
+    """Apply world-scale cubic/box UV projection onto UV layer 0 (`TEXCOORD_0`).
+
+    1.0 UV unit maps directly to `tile_meters` (default 2.0 m) so stone veining
+    and plaster texture density stays identical across walls, pillars, steps,
+    and benches without stretching.
+    """
+    mesh = obj.data
+    inv_scale = 1.0 / max(1e-4, float(tile_meters))
+
+    # Guarantee `uv_name` is UV layer index 0 by removing any other layers first
+    while len(mesh.uv_layers) > 0:
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    uv_layer = mesh.uv_layers.new(name=uv_name)
+
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm_uv = bm.loops.layers.uv.get(uv_name) or bm.loops.layers.uv.new(uv_name)
+
+    world_mat = obj.matrix_world
+    normal_mat = world_mat.to_3x3()
+
+    for face in bm.faces:
+        wn = (normal_mat @ face.normal).normalized()
+        ax, ay, az = abs(wn.x), abs(wn.y), abs(wn.z)
+
+        for loop in face.loops:
+            wp = world_mat @ loop.vert.co
+            if az >= ax and az >= ay:
+                u = wp.x * inv_scale
+                v = wp.y * inv_scale
+            elif ax >= ay:
+                u = wp.y * inv_scale
+                v = wp.z * inv_scale
+            else:
+                u = wp.x * inv_scale
+                v = wp.z * inv_scale
+            loop[bm_uv].uv = (u, v)
+
+    bm.to_mesh(mesh)
+    bm.free()
+
+    uv_layer = mesh.uv_layers[uv_name]
+    mesh.uv_layers.active = uv_layer
+    uv_layer.active_render = True
+    return uv_layer
+
+
+def _get_or_create_gltf_material_output_group() -> bpy.types.NodeTree:
+    group_name = "glTF Material Output"
+    existing = bpy.data.node_groups.get(group_name)
+    if existing is not None:
+        return existing
+
+    group = bpy.data.node_groups.new(group_name, "ShaderNodeTree")
+    group.interface.new_socket("Occlusion", socket_type="NodeSocketFloat")
+    thickness = group.interface.new_socket("Thickness", socket_type="NodeSocketFloat")
+    thickness.default_value = 0.0
+    group.nodes.new("NodeGroupOutput")
+    node_input = group.nodes.new("NodeGroupInput")
+    node_input.location = (-200, 0)
+    return group
+
+
 def bake_ao_to_mesh(
     obj: bpy.types.Object,
     ao_name: str,
     resolution: int = 1024,
-    samples: int = 32,
-    ao_factor: float = 0.55,
+    samples: int = 40,
+    ao_strength: float = 0.85,
+    tile_meters: float = 2.0,
     tmp_dir: Optional[str] = None,
     hide_during_bake: Optional[Sequence[bpy.types.Object]] = None,
 ) -> bpy.types.Image:
-    """Bake Cycles CPU Ambient Occlusion onto `obj` and wire it for glTF 2.0 export.
+    """Build Dual-UV layers, bake Cycles CPU AO onto UV layer 1, and export it
+    through the official glTF Material Output `Occlusion` socket.
 
-    To avoid duplicating textures across materials while keeping exact
-    `ao_factor` (default 0.55) multiply modulation in Three.js, the AO contrast
-    curve `effective = (1 - ao_factor) + ao_factor * raw_ao` is applied directly
-    to the baked image and multiplied against each material's base color via a
-    `ShaderNodeMix` (RGBA, MULTIPLY, Factor=1.0). Blender 4.5's glTF exporter
-    then emits `baseColorFactor` + a single shared `baseColorTexture`.
+    UV Layer 0 (`UVMap_Tile` -> `TEXCOORD_0`): world-scale box projection
+      (1.0 UV = `tile_meters` meters), kept active by default so Three.js can
+      attach real scanned CC0 PBR albedo/normal/roughness maps cleanly.
+    UV Layer 1 (`UVMap_AO` -> `TEXCOORD_1`): non-overlapping Smart UV Project
+      dedicated to the baked `occlusionTexture` (`aoMap` on `texCoord: 1`).
     """
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -491,17 +560,19 @@ def bake_ao_to_mesh(
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.use_denoising = True
     scene.cycles.denoiser = "OPENIMAGEDENOISE"
-    scene.render.bake.margin = 4
+    scene.render.bake.margin = 6
     scene.render.bake.use_clear = True
     scene.render.bake.target = "IMAGE_TEXTURES"
 
     mesh = obj.data
-    if "UVMap_AO" in mesh.uv_layers:
-        uv_layer = mesh.uv_layers["UVMap_AO"]
-    else:
-        uv_layer = mesh.uv_layers.new(name="UVMap_AO")
-    mesh.uv_layers.active = uv_layer
-    uv_layer.active_render = True
+
+    # UV Layer 0: world-scale cubic/box tiling (TEXCOORD_0)
+    apply_world_box_uv(obj, uv_name="UVMap_Tile", tile_meters=tile_meters)
+
+    # UV Layer 1: non-overlapping AO atlas (TEXCOORD_1)
+    uv_ao = mesh.uv_layers.new(name="UVMap_AO")
+    mesh.uv_layers.active = uv_ao
+    uv_ao.active_render = True
 
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
@@ -561,11 +632,11 @@ def bake_ao_to_mesh(
             helper.hide_render = prev_render
             helper.hide_viewport = prev_viewport
 
-    # Blend raw AO toward 1.0 using ao_factor so dark architectural materials retain depth
+    # Gentle floor clamp prevents pitch-black gutters while preserving rich crevices
     pixels = np.empty(resolution * resolution * 4, dtype=np.float32)
     ao_image.pixels.foreach_get(pixels)
     rgba = pixels.reshape((-1, 4))
-    blended = np.clip((1.0 - ao_factor) + ao_factor * rgba[:, :3], 0.0, 1.0)
+    blended = np.clip((1.0 - ao_strength) + ao_strength * rgba[:, :3], 0.0, 1.0)
     rgba[:, :3] = blended
     rgba[:, 3] = 1.0
     ao_image.pixels.foreach_set(pixels)
@@ -579,7 +650,10 @@ def bake_ao_to_mesh(
         ao_image.save()
     ao_image.pack()
 
-    # Wire the baked AO image into every material as a multiplied base-color texture
+    gltf_output_group = _get_or_create_gltf_material_output_group()
+
+    # Wire AO exclusively to glTF Material Output `Occlusion` on TEXCOORD_1 (`UVMap_AO`)
+    # so `Base Color` stays clean for runtime Three.js CC0 PBR maps on TEXCOORD_0.
     for mat, bake_node in temp_bake_nodes:
         nt = mat.node_tree
         bsdf = _ensure_principled_bsdf(mat)
@@ -593,34 +667,29 @@ def bake_ao_to_mesh(
                 nt.nodes.remove(node)
 
         stored = mat.get("base_linear_rgba")
-        base_rgba = tuple(stored) if stored is not None else tuple(bsdf.inputs["Base Color"].default_value)
+        if stored is not None:
+            bsdf.inputs["Base Color"].default_value = tuple(stored)
 
         uv_node = nt.nodes.new("ShaderNodeUVMap")
         uv_node.uv_map = "UVMap_AO"
-        uv_node.location = (-680, 180)
+        uv_node.location = (-440, -260)
 
-        bake_node.location = (-440, 180)
+        bake_node.location = (-180, -260)
         bake_node.interpolation = "Linear"
         bake_node.extension = "EXTEND"
 
-        mix_node = nt.nodes.new("ShaderNodeMix")
-        mix_node.data_type = "RGBA"
-        mix_node.blend_type = "MULTIPLY"
-        mix_node.clamp_factor = True
-        mix_node.clamp_result = True
-        mix_node.location = (-180, 180)
-
-        factor_sock = _get_mix_socket(mix_node, "Factor_Float")
-        a_sock = _get_mix_socket(mix_node, "A_Color")
-        b_sock = _get_mix_socket(mix_node, "B_Color")
-        result_sock = _get_mix_socket(mix_node, "Result_Color", is_output=True)
-
-        factor_sock.default_value = 1.0
-        a_sock.default_value = base_rgba
+        gltf_node = nt.nodes.new("ShaderNodeGroup")
+        gltf_node.name = "glTF Material Output"
+        gltf_node.node_tree = gltf_output_group
+        gltf_node.location = (180, -260)
 
         nt.links.new(uv_node.outputs["UV"], bake_node.inputs["Vector"])
-        nt.links.new(bake_node.outputs["Color"], b_sock)
-        nt.links.new(result_sock, bsdf.inputs["Base Color"])
+        nt.links.new(bake_node.outputs["Color"], gltf_node.inputs["Occlusion"])
+
+    # Restore UVMap_Tile as default active UV layer 0 (TEXCOORD_0)
+    uv_tile = mesh.uv_layers["UVMap_Tile"]
+    mesh.uv_layers.active = uv_tile
+    uv_tile.active_render = True
 
     return ao_image
 

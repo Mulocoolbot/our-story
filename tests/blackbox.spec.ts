@@ -2316,4 +2316,116 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     ).toEqual([]);
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-33: Photorealistic PBR Texture Delivery & Zero Rendering Errors', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+
+    const requiredPbrFiles = [
+      'stone_albedo.webp',
+      'stone_normal.webp',
+      'stone_roughness.webp',
+      'plaster_albedo.webp',
+      'plaster_normal.webp',
+      'plaster_roughness.webp',
+      'brass_normal.webp',
+      'brass_roughness.webp',
+      'leather_normal.webp',
+      'leather_roughness.webp',
+    ] as const;
+
+    let totalPbrBytes = 0;
+    for (const fileName of requiredPbrFiles) {
+      const res = await page.request.get(`/textures/pbr/${fileName}`);
+      expect(res.status(), `Expected 200 for /textures/pbr/${fileName}`).toBe(
+        200
+      );
+      const buf = await res.body();
+      expect(
+        buf.length,
+        `Expected > 1 KB for /textures/pbr/${fileName}`
+      ).toBeGreaterThan(1024);
+      expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(buf.subarray(8, 12).toString('ascii')).toBe('WEBP');
+      totalPbrBytes += buf.length;
+    }
+    expect(totalPbrBytes).toBeLessThan(1_887_436);
+
+    const errors = attachErrorCollectors(page);
+    const webglWarnings: string[] = [];
+    const fallbackWarnings: string[] = [];
+    const fetchedPbr = new Set<string>();
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        /THREE\.WebGLProgram|Shader Error|WebGL:\s*INVALID_/i.test(text)
+      ) {
+        webglWarnings.push(`[${msg.type()}] ${text}`);
+      }
+      if (msg.type() === 'warning' && text.includes('[GlbErrorBoundary]')) {
+        fallbackWarnings.push(text);
+      }
+    });
+
+    page.on('response', (res) => {
+      const url = res.url();
+      if (url.includes('/textures/pbr/') && res.status() === 200) {
+        const match = /\/textures\/pbr\/([^/?#]+)/.exec(url);
+        if (match) {
+          fetchedPbr.add(match[1]);
+        }
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (
+        window as unknown as { __lostCount33?: number }
+      ).__lostCount33 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (
+          window as unknown as { __lostCount33?: number }
+        ).__lostCount33 =
+          ((window as unknown as { __lostCount33?: number }).__lostCount33 ??
+            0) + 1;
+      });
+    });
+
+    // Journey: Exterior -> Hub -> Wing A
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await enterWingFromHub(page, 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await page.waitForTimeout(600);
+
+    expect(fetchedPbr.has('stone_albedo.webp')).toBe(true);
+    expect(fetchedPbr.has('plaster_albedo.webp')).toBe(true);
+    expect(fetchedPbr.has('brass_normal.webp')).toBe(true);
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount33?: number }).__lostCount33 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      webglWarnings,
+      `Unexpected WebGL shader warning/error: ${webglWarnings.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
 });

@@ -1,7 +1,10 @@
 'use client';
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import * as THREE from 'three';
+export {
+  disposeClonedGlbScene,
+  prepareClonedGlbScene,
+} from '@/lib/gltfLoaderConfig';
 
 export interface GlbErrorBoundaryProps {
   fallback: ReactNode;
@@ -38,55 +41,4 @@ export class GlbErrorBoundary extends Component<
     }
     return this.props.children;
   }
-}
-
-function isEmissiveMaterial(material: THREE.Material): boolean {
-  return material.name === 'mat_cove_emissive';
-}
-
-export function prepareClonedGlbScene(source: THREE.Object3D): THREE.Object3D {
-  const cloned = source.clone(true);
-
-  cloned.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) {
-      return;
-    }
-
-    node.geometry = node.geometry.clone();
-
-    if (Array.isArray(node.material)) {
-      node.material = node.material.map((mat) => mat.clone());
-    } else if (node.material) {
-      node.material = node.material.clone();
-    }
-
-    const materialList = Array.isArray(node.material)
-      ? node.material
-      : node.material
-        ? [node.material]
-        : [];
-    const isEmissive =
-      node.name.includes('Emissive') || materialList.some(isEmissiveMaterial);
-
-    node.castShadow = !isEmissive;
-    node.receiveShadow = !isEmissive;
-  });
-
-  return cloned;
-}
-
-export function disposeClonedGlbScene(cloned: THREE.Object3D): void {
-  cloned.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) {
-      return;
-    }
-    node.geometry?.dispose();
-    if (Array.isArray(node.material)) {
-      for (const mat of node.material) {
-        mat.dispose();
-      }
-    } else {
-      node.material?.dispose();
-    }
-  });
 }

@@ -246,14 +246,17 @@ export function DynamicGalleryWing({
   });
 
   const [width, height, depth] = room.dimensions;
-  const repeatZ = Math.max(2, Math.round(depth / 4.5));
+  const floorRepeatX = Math.max(2, Math.round(width / 2));
+  const floorRepeatZ = Math.max(2, Math.round(depth / 2));
+  const wallRepeatX = Math.max(2, Math.round(depth / 2));
+  const wallRepeatY = Math.max(1, Math.round(height / 2));
 
   const materials = useMemo(
     () =>
       createMuseumMaterialSet({
         mode: 'cc0-textures',
-        floorRepeat: [3, repeatZ],
-        wallRepeat: [repeatZ, 1],
+        floorRepeat: [floorRepeatX, floorRepeatZ],
+        wallRepeat: [wallRepeatX, wallRepeatY],
         anisotropy: 4,
         textures: {
           floorMap: floorMaps.map,
@@ -264,7 +267,7 @@ export function DynamicGalleryWing({
           wallRoughnessMap: wallMaps.roughnessMap,
         },
       }),
-    [floorMaps, wallMaps, repeatZ]
+    [floorMaps, wallMaps, floorRepeatX, floorRepeatZ, wallRepeatX, wallRepeatY]
   );
 
   useEffect(() => {

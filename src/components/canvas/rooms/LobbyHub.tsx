@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
-import { Text, useGLTF, useTexture } from '@react-three/drei';
+import { Text, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { DEFAULT_FLOOR, type RoomConfig } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
@@ -12,7 +12,6 @@ import {
   configureGltfDecoder,
 } from '@/lib/gltfLoaderConfig';
 import {
-  MUSEUM_CC0_TEXTURE_PATHS,
   type MuseumMaterialSet,
   createMuseumMaterialSet,
 } from '@/lib/museumMaterials';
@@ -531,18 +530,6 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
     (state) => state.setHasInteractedAudio
   );
 
-  const floorMaps = useTexture({
-    map: MUSEUM_CC0_TEXTURE_PATHS.floor.map,
-    normalMap: MUSEUM_CC0_TEXTURE_PATHS.floor.normalMap,
-    roughnessMap: MUSEUM_CC0_TEXTURE_PATHS.floor.roughnessMap,
-  });
-
-  const wallMaps = useTexture({
-    map: MUSEUM_CC0_TEXTURE_PATHS.wall.map,
-    normalMap: MUSEUM_CC0_TEXTURE_PATHS.wall.normalMap,
-    roughnessMap: MUSEUM_CC0_TEXTURE_PATHS.wall.roughnessMap,
-  });
-
   const materials = useMemo(
     () =>
       createMuseumMaterialSet({
@@ -550,16 +537,8 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         floorRepeat: [4, 4],
         wallRepeat: [3, 1],
         anisotropy: 4,
-        textures: {
-          floorMap: floorMaps.map,
-          floorNormalMap: floorMaps.normalMap,
-          floorRoughnessMap: floorMaps.roughnessMap,
-          wallMap: wallMaps.map,
-          wallNormalMap: wallMaps.normalMap,
-          wallRoughnessMap: wallMaps.roughnessMap,
-        },
       }),
-    [floorMaps, wallMaps]
+    []
   );
 
   useEffect(() => {

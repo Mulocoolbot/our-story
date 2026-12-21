@@ -5,9 +5,10 @@ import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { BookPageModel } from '@/lib/bookPagination';
 import {
-  createLeatherPbrTextures,
-  createPageEdgeTexture,
-} from '@/lib/bookPageTextures';
+  applyPhotorealisticPbrToMaterial,
+  getPbrNormalRoughnessPair,
+} from '@/lib/pbrTextureRegistry';
+import { createPageEdgeTexture } from '@/lib/bookPageTextures';
 
 export const BOOK_PAGE_W = 1.8;
 export const BOOK_PAGE_H = 2.4;
@@ -119,8 +120,9 @@ interface CoverLeafMeshProps {
   cornerCapGeo: THREE.BoxGeometry;
   leatherMat: THREE.MeshStandardMaterial;
   brassMat: THREE.MeshStandardMaterial;
-  roughnessMap: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
+  leatherNormalMap: THREE.Texture | null;
+  leatherRoughnessMap: THREE.Texture | null;
+  leatherNormalScale: THREE.Vector2;
   onCoverFaceClick: BookMesh3DProps['onCoverFaceClick'];
   onCoverHover: BookMesh3DProps['onCoverHover'];
 }
@@ -135,8 +137,9 @@ function CoverLeafMesh({
   cornerCapGeo,
   leatherMat,
   brassMat,
-  roughnessMap,
-  bumpMap,
+  leatherNormalMap,
+  leatherRoughnessMap,
+  leatherNormalScale,
   onCoverFaceClick,
   onCoverHover,
 }: CoverLeafMeshProps) {
@@ -215,11 +218,12 @@ function CoverLeafMesh({
       >
         <meshStandardMaterial
           map={leaf.frontTexture}
-          roughness={0.68}
-          metalness={0.08}
-          roughnessMap={roughnessMap}
-          bumpMap={bumpMap}
-          bumpScale={0.014}
+          roughness={0.7}
+          metalness={0.06}
+          normalMap={leatherNormalMap ?? undefined}
+          normalScale={leatherNormalScale}
+          roughnessMap={leatherRoughnessMap ?? undefined}
+          envMapIntensity={0.9}
           side={THREE.FrontSide}
         />
       </mesh>
@@ -243,11 +247,12 @@ function CoverLeafMesh({
       >
         <meshStandardMaterial
           map={leaf.backTexture}
-          roughness={0.68}
-          metalness={0.08}
-          roughnessMap={roughnessMap}
-          bumpMap={bumpMap}
-          bumpScale={0.014}
+          roughness={0.7}
+          metalness={0.06}
+          normalMap={leatherNormalMap ?? undefined}
+          normalScale={leatherNormalScale}
+          roughnessMap={leatherRoughnessMap ?? undefined}
+          envMapIntensity={0.9}
           side={THREE.BackSide}
         />
       </mesh>
@@ -356,7 +361,25 @@ export function BookMesh3D({
   const ringsGroupRef = useRef<THREE.Group>(null);
   const gutterMeshRef = useRef<THREE.Mesh>(null);
 
-  const leatherPbr = useMemo(() => createLeatherPbrTextures(), []);
+  const leatherPbr = useMemo(() => {
+    const ownedTextures: THREE.Texture[] = [];
+    const trackOwnedTexture = (texture: THREE.Texture) => {
+      ownedTextures.push(texture);
+    };
+    const { normalMap, roughnessMap } = getPbrNormalRoughnessPair(
+      'leather',
+      [2, 2],
+      trackOwnedTexture
+    );
+    const normalScale = new THREE.Vector2(0.55, 0.55);
+    return {
+      normalMap,
+      roughnessMap,
+      normalScale,
+      ownedTextures,
+      trackOwnedTexture,
+    };
+  }, []);
   const pageEdgeTex = useMemo(() => createPageEdgeTexture(), []);
 
   const geometries = useMemo(() => {
@@ -398,19 +421,40 @@ export function BookMesh3D({
   }, []);
 
   const sharedMaterials = useMemo(() => {
+    const ownedTextures: THREE.Texture[] = [];
+    const trackOwnedTexture = (texture: THREE.Texture) => {
+      ownedTextures.push(texture);
+    };
+
     const leatherMat = new THREE.MeshStandardMaterial({
       color: '#231813',
       roughness: 0.72,
       metalness: 0.06,
-      roughnessMap: leatherPbr.roughnessMap,
-      bumpMap: leatherPbr.bumpMap,
-      bumpScale: 0.018,
     });
+    applyPhotorealisticPbrToMaterial(leatherMat, 'leather', {
+      repeat: [2, 2],
+      color: '#231813',
+      normalScale: [0.55, 0.55],
+      roughness: 0.72,
+      metalness: 0.06,
+      envMapIntensity: 0.9,
+      trackOwnedTexture,
+    });
+
     const brassMat = new THREE.MeshStandardMaterial({
       color: '#A68A64',
-      roughness: 0.28,
-      metalness: 0.86,
+      roughness: 0.3,
+      metalness: 0.85,
     });
+    applyPhotorealisticPbrToMaterial(brassMat, 'brass', {
+      repeat: [1.5, 1.5],
+      color: '#A68A64',
+      roughness: 0.3,
+      metalness: 0.85,
+      envMapIntensity: 1.4,
+      trackOwnedTexture,
+    });
+
     const gutterMat = new THREE.MeshBasicMaterial({
       color: '#1A1512',
       transparent: true,
@@ -422,12 +466,18 @@ export function BookMesh3D({
       leatherMat,
       brassMat,
       gutterMat,
+      ownedTextures,
     };
-  }, [leatherPbr]);
+  }, []);
 
   useEffect(() => {
     return () => {
-      leatherPbr.dispose();
+      for (const tex of leatherPbr.ownedTextures) {
+        tex.dispose();
+      }
+      for (const tex of sharedMaterials.ownedTextures) {
+        tex.dispose();
+      }
       pageEdgeTex.dispose();
       geometries.coverBoard.dispose();
       geometries.coverFace.dispose();
@@ -525,8 +575,9 @@ export function BookMesh3D({
             cornerCapGeo={geometries.cornerCap}
             leatherMat={sharedMaterials.leatherMat}
             brassMat={sharedMaterials.brassMat}
-            roughnessMap={leatherPbr.roughnessMap}
-            bumpMap={leatherPbr.bumpMap}
+            leatherNormalMap={leatherPbr.normalMap}
+            leatherRoughnessMap={leatherPbr.roughnessMap}
+            leatherNormalScale={leatherPbr.normalScale}
             onCoverFaceClick={onCoverFaceClick}
             onCoverHover={onCoverHover}
           />

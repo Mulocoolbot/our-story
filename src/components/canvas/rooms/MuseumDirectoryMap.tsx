@@ -55,7 +55,7 @@ export function MuseumDirectoryMap({
     () =>
       externalMaterials
         ? null
-        : createMuseumMaterialSet({ mode: 'procedural-pbr' }),
+        : createMuseumMaterialSet({ mode: 'cc0-textures' }),
     [externalMaterials]
   );
 

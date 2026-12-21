@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { createFeatherVaneTexture } from '@/lib/bookPageTextures';
+import { applyPhotorealisticPbrToMaterial } from '@/lib/pbrTextureRegistry';
 
 interface QuillPen3DProps {
   visible: boolean;
@@ -54,6 +55,11 @@ export function QuillPen3D({
   }, []);
 
   const materials = useMemo(() => {
+    const ownedTextures: THREE.Texture[] = [];
+    const trackOwnedTexture = (texture: THREE.Texture) => {
+      ownedTextures.push(texture);
+    };
+
     const shaftMat = new THREE.MeshStandardMaterial({
       color: '#EAE0CF',
       roughness: 0.48,
@@ -61,8 +67,16 @@ export function QuillPen3D({
     });
     const brassMat = new THREE.MeshStandardMaterial({
       color: '#A68A64',
-      roughness: 0.28,
-      metalness: 0.86,
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+    applyPhotorealisticPbrToMaterial(brassMat, 'brass', {
+      repeat: [1, 1],
+      color: '#A68A64',
+      roughness: 0.3,
+      metalness: 0.85,
+      envMapIntensity: 1.4,
+      trackOwnedTexture,
     });
     const inkTipMat = new THREE.MeshStandardMaterial({
       color: '#1C1715',
@@ -78,11 +92,14 @@ export function QuillPen3D({
       metalness: 0.04,
     });
 
-    return { shaftMat, brassMat, inkTipMat, vaneMat };
+    return { shaftMat, brassMat, inkTipMat, vaneMat, ownedTextures };
   }, [vaneTexture]);
 
   useEffect(() => {
     return () => {
+      for (const tex of materials.ownedTextures) {
+        tex.dispose();
+      }
       vaneTexture.dispose();
       geometries.shaft.dispose();
       geometries.ferrule.dispose();

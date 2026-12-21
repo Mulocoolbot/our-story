@@ -9,8 +9,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { AdaptiveDpr, Preload } from '@react-three/drei';
+import { Canvas, useThree } from '@react-three/fiber';
+import { AdaptiveDpr, PerformanceMonitor, Preload } from '@react-three/drei';
 import {
   Bloom,
   EffectComposer,
@@ -19,6 +19,7 @@ import {
 } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { preloadMuseumModels } from '@/lib/gltfLoaderConfig';
+import { isSoftwareWebGLRenderer } from '@/lib/pbrTextureRegistry';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
 import type { AABB } from '@/lib/spatialCollision';
 import { getCorridorZoneId } from '@/lib/visibilityCulling';
@@ -53,8 +54,30 @@ function disposeSceneResources(scene: THREE.Scene) {
   });
 }
 
+function AdaptivePerformanceDriver() {
+  const { setDpr, viewport } = useThree();
+  const baseDpr = Math.min(1.5, Math.max(1, viewport.initialDpr));
+  const loweredDpr = Math.max(0.6, Math.round(baseDpr * 0.65 * 100) / 100);
+  const fallbackDpr = 0.6;
+
+  return (
+    <PerformanceMonitor
+      ms={300}
+      iterations={4}
+      bounds={() => [20, 48]}
+      flipflops={2}
+      onDecline={() => setDpr(loweredDpr)}
+      onIncline={() => setDpr(baseDpr)}
+      onFallback={() => setDpr(fallbackDpr)}
+    />
+  );
+}
+
 export function MuseumCanvas() {
   const [contextLost, setContextLost] = useState(false);
+  const [isSoftwareRenderer] = useState<boolean>(() =>
+    isSoftwareWebGLRenderer()
+  );
   const cleanupRef = useRef<(() => void) | null>(null);
   const layout = useMuseumStore((state) => state.layout);
   const rooms = useMuseumStore((state) => state.rooms);
@@ -162,8 +185,8 @@ export function MuseumCanvas() {
       <Canvas
         className="touch-none overscroll-none"
         frameloop={isWishlistBookOpen ? 'never' : 'always'}
-        shadows="percentage"
-        dpr={[1, 1.5]}
+        shadows={isSoftwareRenderer ? false : 'percentage'}
+        dpr={isSoftwareRenderer ? 0.5 : [1, 1.5]}
         camera={{
           fov: 45,
           near: 0.1,
@@ -171,15 +194,16 @@ export function MuseumCanvas() {
           position: MUSEUM_LAYOUT.exterior.cameraStartPos,
         }}
         gl={{
-          antialias: true,
+          antialias: !isSoftwareRenderer,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
+          toneMappingExposure: 1.1,
         }}
         onCreated={handleCreated}
       >
-        <AdaptiveDpr pixelated />
-        <Lighting />
+        {!isSoftwareRenderer && <AdaptiveDpr pixelated />}
+        {!isSoftwareRenderer && <AdaptivePerformanceDriver />}
+        <Lighting isSoftwareRenderer={isSoftwareRenderer} />
         <CameraRig />
 
         <VisibilityManager>
@@ -243,18 +267,20 @@ export function MuseumCanvas() {
           </Suspense>
         </VisibilityManager>
 
-        <EffectComposer multisampling={0}>
-          <Bloom
-            mipmapBlur
-            luminanceThreshold={0.88}
-            intensity={0.42}
-            radius={0.6}
-          />
-          <Vignette eskil={false} offset={0.22} darkness={0.62} />
-          <Noise opacity={0.032} />
-        </EffectComposer>
+        {!isSoftwareRenderer && (
+          <EffectComposer multisampling={0}>
+            <Bloom
+              mipmapBlur
+              luminanceThreshold={0.88}
+              intensity={0.42}
+              radius={0.6}
+            />
+            <Vignette eskil={false} offset={0.22} darkness={0.62} />
+            <Noise opacity={0.032} />
+          </EffectComposer>
+        )}
 
-        <Preload all />
+        {!isSoftwareRenderer && <Preload all />}
       </Canvas>
     </div>
   );

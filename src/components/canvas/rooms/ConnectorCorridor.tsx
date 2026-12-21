@@ -39,15 +39,16 @@ export function ConnectorCorridor({ corridor }: ConnectorCorridorProps) {
   const centerZ = (corridor.zSouth + corridor.zNorth) / 2;
   const { floorY, height } = corridor;
 
-  const repeatX = Math.max(1, Math.round(width / 3));
-  const repeatZ = Math.max(1, Math.round(length / 3));
+  const repeatX = Math.max(1, Math.round(width / 2));
+  const repeatZ = Math.max(1, Math.round(length / 2));
+  const wallRepeatY = Math.max(1, Math.round(height / 2));
 
   const materials = useMemo(
     () =>
       createMuseumMaterialSet({
         mode: 'cc0-textures',
         floorRepeat: [repeatX, repeatZ],
-        wallRepeat: [repeatZ, 1],
+        wallRepeat: [repeatZ, wallRepeatY],
         anisotropy: 4,
         textures: {
           floorMap: floorMaps.map,
@@ -58,7 +59,7 @@ export function ConnectorCorridor({ corridor }: ConnectorCorridorProps) {
           wallRoughnessMap: wallMaps.roughnessMap,
         },
       }),
-    [floorMaps, wallMaps, repeatX, repeatZ]
+    [floorMaps, wallMaps, repeatX, repeatZ, wallRepeatY]
   );
 
   useEffect(() => {

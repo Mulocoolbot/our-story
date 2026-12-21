@@ -457,14 +457,15 @@ def build_museum_exterior(output_path: str) -> None:
 
     arch_obj = cu.join_objects(arch_parts, "MuseumExterior_Architecture")
     emissive_obj = cu.join_objects(emissive_parts, "MuseumExterior_Emissive")
+    cu.apply_world_box_uv(emissive_obj, uv_name="UVMap_Tile", tile_meters=2.0)
 
     tmp_dir = os.path.join(SCRIPT_DIR, "tmp")
     cu.bake_ao_to_mesh(
         arch_obj,
         ao_name="museum_exterior_ao",
         resolution=1024,
-        samples=32,
-        ao_factor=0.55,
+        samples=40,
+        tile_meters=2.0,
         tmp_dir=tmp_dir,
         hide_during_bake=[emissive_obj],
     )

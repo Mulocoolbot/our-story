@@ -16,6 +16,23 @@ Dokumen ini mencatat seluruh aset media pihak ketiga yang berada di direktori `p
 | `public/textures/wall-plaster/painted_plaster_wall_rough_1k.jpg` | Painted Plaster Wall — Roughness (1K JPG) | 354,762 B (~346 KB) | Amal Kumar | CC0 1.0 | https://polyhaven.com/a/painted_plaster_wall | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_rough_1k.jpg | `e076a6360329a2bc18c7397dc50c074a` |
 | `public/textures/hdri/studio_small_08_1k.hdr` | Studio Small 08 — Lighting HDRI (1K HDR) | 1,508,872 B (~1.44 MB) | Sergej Majboroda | CC0 1.0 | https://polyhaven.com/a/studio_small_08 | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_08_1k.hdr | `de3ba64222895aca876b1d1c2e0cf81a` |
 
+### 1.1 Tekstur PBR WebP Teroptimasi (`public/textures/pbr/` — total `778,658 B` / `~760.4 KB` / `0.74 MB`)
+
+Diunduh dan dioptimasi secara otomatis oleh `scripts/fetch-pbr-textures.mjs` (resolusi `1024×1024` untuk arsitektur batu/plaster dan `512×512` untuk *micro-grain* kuningan & kulit, format WebP tanpa metadata EXIF).
+
+| Path Lokal | Nama Aset & Map | Ukuran Aktual | Kreator | Lisensi | Halaman Sumber | URL Unduh Langsung | Checksum (MD5) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `public/textures/pbr/stone_albedo.webp` | Marble 01 — Albedo (`1024×1024` WebP, q=82) | 53,228 B (~52.0 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/marble_01 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_01/marble_01_diff_1k.png | `edd59095cf69ce0bc7f506433d2081b7` |
+| `public/textures/pbr/stone_normal.webp` | Marble 01 — Normal GL (`1024×1024` WebP, q=82) | 6,668 B (~6.5 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/marble_01 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_01/marble_01_nor_gl_1k.png | `6203ec2568e434cb1cae594bd684de9f` |
+| `public/textures/pbr/stone_roughness.webp` | Marble 01 — Roughness (`1024×1024` WebP, q=82) | 14,320 B (~14.0 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/marble_01 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_01/marble_01_rough_1k.png | `058f3fc276914dd5d24cf30aa1e5e79c` |
+| `public/textures/pbr/plaster_albedo.webp` | Plaster Grey 04 — Albedo (`1024×1024` WebP, q=82) | 139,760 B (~136.5 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/plaster_grey_04 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plaster_grey_04/plaster_grey_04_diff_1k.png | `9f860184d6b36988d5fa5b47719ea4d6` |
+| `public/textures/pbr/plaster_normal.webp` | Plaster Grey 04 — Normal GL (`1024×1024` WebP, q=76) | 222,810 B (~217.6 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/plaster_grey_04 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plaster_grey_04/plaster_grey_04_nor_gl_1k.png | `bcd44c3dd975703bfc1d4df62ecfde24` |
+| `public/textures/pbr/plaster_roughness.webp` | Plaster Grey 04 — Roughness (`1024×1024` WebP, q=82) | 126,580 B (~123.6 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/plaster_grey_04 | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plaster_grey_04/plaster_grey_04_rough_1k.png | `2aca571241644b17c6aabd615556f8f7` |
+| `public/textures/pbr/brass_normal.webp` | Metal 046B — Normal GL (`512×512` WebP, q=95) | 38,038 B (~37.1 KB) | Lennart Demes (ambientCG) | CC0 1.0 | https://ambientcg.com/a/Metal046B | https://ambientcg.com/get?file=Metal046B_1K-JPG.zip | `e8a084cdef13090a0190e1a88a54c80e` |
+| `public/textures/pbr/brass_roughness.webp` | Metal 046B — Roughness (`512×512` WebP, q=82) | 20,516 B (~20.0 KB) | Lennart Demes (ambientCG) | CC0 1.0 | https://ambientcg.com/a/Metal046B | https://ambientcg.com/get?file=Metal046B_1K-JPG.zip | `31ba5b94ce30d5af4b6c6a1e4b012de4` |
+| `public/textures/pbr/leather_normal.webp` | Brown Leather — Normal GL (`512×512` WebP, q=82) | 46,126 B (~45.0 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/brown_leather | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/brown_leather/brown_leather_nor_gl_1k.png | `590bb1075cbb0b955d0f6f709a7701f5` |
+| `public/textures/pbr/leather_roughness.webp` | Brown Leather — Roughness (`512×512` WebP, q=82) | 110,612 B (~108.0 KB) | Rob Tuytel | CC0 1.0 | https://polyhaven.com/a/brown_leather | https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/brown_leather/brown_leather_rough_1k.png | `5e28d3b7983a4a35d2176f014f6bad03` |
+
 ---
 
 ## 2. Inventaris Audio Sementara (`public/audio/`)

@@ -259,6 +259,12 @@ function compressGlbTarget(gltfTransform, rawGlbPath, target) {
       'webp',
       '--texture-size',
       '1024',
+      // Preserve TEXCOORD_0 (world-scale UVMap_Tile) and TEXCOORD_1 (UVMap_AO)
+      // even before Three.js binds scanned CC0 PBR maps onto TEXCOORD_0 at runtime.
+      '--prune-attributes',
+      'false',
+      '--palette',
+      'false',
     ],
     {
       cwd: ROOT_DIR,

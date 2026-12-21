@@ -45,7 +45,10 @@ const ENTRANCE_STEPS = [
 
 function ExteriorGlbModel() {
   const { scene } = useGLTF(MUSEUM_EXTERIOR_GLB, DRACO_DECODER_PATH);
-  const clonedScene = useMemo(() => prepareClonedGlbScene(scene), [scene]);
+  const clonedScene = useMemo(
+    () => prepareClonedGlbScene(scene, { castShadow: false }),
+    [scene]
+  );
 
   useEffect(() => {
     return () => {

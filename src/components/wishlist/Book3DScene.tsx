@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -11,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { AdaptiveDpr } from '@react-three/drei';
+import { AdaptiveDpr, Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import type { WishlistItem } from '@/data/wishlist.config';
 import {
@@ -35,6 +36,7 @@ import {
   type BookLeafRenderItem,
 } from '@/components/wishlist/BookMesh3D';
 import { QuillPen3D } from '@/components/wishlist/QuillPen3D';
+import { isSoftwareWebGLRenderer } from '@/lib/pbrTextureRegistry';
 
 export interface ProjectedRowHitbox {
   key: string;
@@ -250,8 +252,56 @@ function integrateMagneticSpring(
   }
 }
 
+const BookStudioEnvironment = memo(function BookStudioEnvironment({
+  resolution,
+}: {
+  resolution: number;
+}) {
+  return (
+    <Environment
+      resolution={resolution}
+      frames={1}
+      environmentIntensity={0.85}
+    >
+      <Lightformer
+        form="rect"
+        intensity={1.6}
+        color="#F5E6CE"
+        position={[0, 5, 3]}
+        rotation={[Math.PI / 4, 0, 0]}
+        scale={[8, 6, 1]}
+      />
+      <Lightformer
+        form="rect"
+        intensity={0.85}
+        color="#D6B98C"
+        position={[-5, 1.5, 2]}
+        rotation={[0, Math.PI / 2.2, 0]}
+        scale={[6, 4, 1]}
+      />
+      <Lightformer
+        form="rect"
+        intensity={0.85}
+        color="#D6B98C"
+        position={[5, 1.5, 2]}
+        rotation={[0, -Math.PI / 2.2, 0]}
+        scale={[6, 4, 1]}
+      />
+      <Lightformer
+        form="rect"
+        intensity={0.22}
+        color="#1E1B18"
+        position={[0, -4, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[10, 10, 1]}
+      />
+    </Environment>
+  );
+});
+
 interface BookStageContentProps extends Omit<Book3DSceneProps, 'children'> {
   fonts: BookFontSet;
+  isSoftwareRenderer: boolean;
   motionRef: MutableRefObject<BookMotionRuntime>;
   bookTurnProgressRef: MutableRefObject<number>;
   cancelDrag: () => void;
@@ -264,6 +314,7 @@ function BookStageContent({
   isClosing,
   controllerRef,
   fonts,
+  isSoftwareRenderer,
   motionRef,
   bookTurnProgressRef,
   cancelDrag,
@@ -703,14 +754,14 @@ function BookStageContent({
 
   return (
     <>
-      <AdaptiveDpr pixelated />
+      {!isSoftwareRenderer && <AdaptiveDpr pixelated />}
 
       <ambientLight color="#F5E9D6" intensity={0.65} />
       <directionalLight
         color="#FFF3DF"
         intensity={1.85}
         position={[2.6, 4.2, 5.0]}
-        castShadow
+        castShadow={!isSoftwareRenderer}
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-camera-near={0.5}
@@ -727,6 +778,8 @@ function BookStageContent({
         position={[-3.4, 2.2, -3.2]}
       />
       <pointLight color="#F0D9B5" intensity={0.45} position={[0.4, -1.6, 3.4]} />
+
+      <BookStudioEnvironment resolution={isSoftwareRenderer ? 64 : 128} />
 
       <group
         ref={stageGroupRef}
@@ -755,6 +808,9 @@ function BookStageContent({
 export function Book3DScene(props: Book3DSceneProps) {
   const { focusMode, isClosing, onFlipSound, children } = props;
   const [fonts, setFonts] = useState<BookFontSet>(() => resolveBookFonts());
+  const [isSoftwareRenderer] = useState<boolean>(() =>
+    isSoftwareWebGLRenderer()
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const dragSessionRef = useRef<PointerDragSession | null>(null);
@@ -996,8 +1052,8 @@ export function Book3DScene(props: Book3DSceneProps) {
     >
       <Canvas
         className="h-full w-full touch-none"
-        shadows="percentage"
-        dpr={[1, 1.5]}
+        shadows={isSoftwareRenderer ? false : 'percentage'}
+        dpr={isSoftwareRenderer ? 0.6 : [1, 1.5]}
         camera={{
           fov: 36,
           near: 0.1,
@@ -1006,7 +1062,7 @@ export function Book3DScene(props: Book3DSceneProps) {
         }}
         gl={{
           alpha: true,
-          antialias: true,
+          antialias: !isSoftwareRenderer,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.08,
@@ -1024,6 +1080,7 @@ export function Book3DScene(props: Book3DSceneProps) {
           onRowHitboxesChange={props.onRowHitboxesChange}
           onClosedComplete={props.onClosedComplete}
           fonts={fonts}
+          isSoftwareRenderer={isSoftwareRenderer}
           motionRef={motionRef}
           bookTurnProgressRef={bookTurnProgressRef}
           cancelDrag={cancelDrag}

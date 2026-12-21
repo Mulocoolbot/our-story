@@ -1,13 +1,19 @@
 import * as THREE from 'three';
+import {
+  PBR_TEXTURE_PATHS,
+  applyPhotorealisticPbrToMaterial,
+  resolveEffectiveAnisotropy,
+  resolveMinFilter,
+} from '@/lib/pbrTextureRegistry';
 
 export const MUSEUM_PALETTE = {
   backgroundFog: '#0E0D0C',
-  travertineDark: '#1C1B19',
-  foyerPlaster: '#242220',
-  galleryPlaster: '#1B1A18',
-  recessPlaster: '#141311',
-  architecturalTrim: '#151412',
-  plaqueBacking: '#161513',
+  travertineDark: '#3A3733',
+  foyerPlaster: '#3D3A36',
+  galleryPlaster: '#322F2C',
+  recessPlaster: '#252320',
+  architecturalTrim: '#262422',
+  plaqueBacking: '#181715',
   galleryStone: '#F4F2EE',
   mutedBrass: '#A68A64',
   mutedBrassHover: '#C2A478',
@@ -18,16 +24,8 @@ export const MUSEUM_PALETTE = {
 } as const;
 
 export const MUSEUM_CC0_TEXTURE_PATHS = {
-  floor: {
-    map: '/textures/floor-stone/marble_01_diff_1k.jpg',
-    normalMap: '/textures/floor-stone/marble_01_nor_gl_1k.jpg',
-    roughnessMap: '/textures/floor-stone/marble_01_rough_1k.jpg',
-  },
-  wall: {
-    map: '/textures/wall-plaster/painted_plaster_wall_diff_1k.jpg',
-    normalMap: '/textures/wall-plaster/painted_plaster_wall_nor_gl_1k.jpg',
-    roughnessMap: '/textures/wall-plaster/painted_plaster_wall_rough_1k.jpg',
-  },
+  floor: PBR_TEXTURE_PATHS.stone,
+  wall: PBR_TEXTURE_PATHS.plaster,
 } as const;
 
 export type MaterialSourceMode =
@@ -82,14 +80,15 @@ function configureTexture(
   texture: THREE.Texture,
   repeat: [number, number],
   anisotropy: number,
-  isColor: boolean
+  isColor: boolean,
+  isRoughness = false
 ): THREE.Texture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeat[0], repeat[1]);
-  texture.anisotropy = anisotropy;
+  texture.anisotropy = resolveEffectiveAnisotropy(anisotropy, isRoughness);
   texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.minFilter = resolveMinFilter(isRoughness);
   texture.magFilter = THREE.LinearFilter;
   texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.needsUpdate = true;
@@ -203,9 +202,9 @@ function generateProceduralMaps(
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   const normalMap = new THREE.CanvasTexture(normCanvas);
 
-  configureTexture(map, repeat, anisotropy, true);
-  configureTexture(roughnessMap, repeat, anisotropy, false);
-  configureTexture(normalMap, repeat, anisotropy, false);
+  configureTexture(map, repeat, anisotropy, true, false);
+  configureTexture(roughnessMap, repeat, anisotropy, false, true);
+  configureTexture(normalMap, repeat, anisotropy, false, false);
 
   return { map, roughnessMap, normalMap };
 }
@@ -223,26 +222,27 @@ export function createMuseumMaterialSet(
   const cloneAndTrack = (
     source: THREE.Texture | undefined,
     repeat: [number, number],
-    isColor: boolean
+    isColor: boolean,
+    isRoughness = false
   ): THREE.Texture | undefined => {
     if (!source) return undefined;
     const cloned = source.clone();
-    configureTexture(cloned, repeat, anisotropy, isColor);
+    configureTexture(cloned, repeat, anisotropy, isColor, isRoughness);
     ownedTextures.push(cloned);
     return cloned;
   };
 
   let floorMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.floorMap, floorRepeat, true)
+      ? cloneAndTrack(overrides?.floorMap, floorRepeat, true, false)
       : undefined;
   let floorNormalMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.floorNormalMap, floorRepeat, false)
+      ? cloneAndTrack(overrides?.floorNormalMap, floorRepeat, false, false)
       : undefined;
   let floorRoughnessMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.floorRoughnessMap, floorRepeat, false)
+      ? cloneAndTrack(overrides?.floorRoughnessMap, floorRepeat, false, true)
       : undefined;
 
   if (!floorMap || !floorNormalMap || !floorRoughnessMap) {
@@ -266,15 +266,15 @@ export function createMuseumMaterialSet(
 
   let wallMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.wallMap, wallRepeat, true)
+      ? cloneAndTrack(overrides?.wallMap, wallRepeat, true, false)
       : undefined;
   let wallNormalMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.wallNormalMap, wallRepeat, false)
+      ? cloneAndTrack(overrides?.wallNormalMap, wallRepeat, false, false)
       : undefined;
   let wallRoughnessMap =
     mode === 'cc0-textures'
-      ? cloneAndTrack(overrides?.wallRoughnessMap, wallRepeat, false)
+      ? cloneAndTrack(overrides?.wallRoughnessMap, wallRepeat, false, true)
       : undefined;
 
   if (!wallMap || !wallNormalMap || !wallRoughnessMap) {
@@ -299,60 +299,131 @@ export function createMuseumMaterialSet(
   const floorTravertine = new THREE.MeshStandardMaterial({
     map: floorMap,
     normalMap: floorNormalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.65, 0.65),
     roughnessMap: floorRoughnessMap,
     color: MUSEUM_PALETTE.travertineDark,
-    roughness: 0.62,
+    roughness: 0.72,
     metalness: 0.06,
+    envMapIntensity: 0.85,
   });
 
   const foyerWallPlaster = new THREE.MeshStandardMaterial({
     map: wallMap,
     normalMap: wallNormalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalScale: new THREE.Vector2(0.58, 0.58),
     roughnessMap: wallRoughnessMap,
     color: MUSEUM_PALETTE.foyerPlaster,
-    roughness: 0.88,
+    roughness: 0.9,
     metalness: 0.02,
+    envMapIntensity: 0.65,
   });
 
   const galleryWallPlaster = new THREE.MeshStandardMaterial({
     map: wallMap,
     normalMap: wallNormalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.58, 0.58),
     roughnessMap: wallRoughnessMap,
     color: MUSEUM_PALETTE.galleryPlaster,
     roughness: 0.91,
     metalness: 0.02,
+    envMapIntensity: 0.65,
   });
 
   const recessWallPlaster = new THREE.MeshStandardMaterial({
     map: wallMap,
     normalMap: wallNormalMap,
-    normalScale: new THREE.Vector2(0.4, 0.4),
+    normalScale: new THREE.Vector2(0.46, 0.46),
     roughnessMap: wallRoughnessMap,
     color: MUSEUM_PALETTE.recessPlaster,
     roughness: 0.93,
     metalness: 0.02,
+    envMapIntensity: 0.55,
   });
 
   const architecturalTrim = new THREE.MeshStandardMaterial({
     color: MUSEUM_PALETTE.architecturalTrim,
     roughness: 0.72,
-    metalness: 0.08,
+    metalness: 0.06,
   });
 
   const mutedBrass = new THREE.MeshStandardMaterial({
     color: MUSEUM_PALETTE.mutedBrass,
-    roughness: 0.34,
-    metalness: 0.78,
+    roughness: 0.32,
+    metalness: 0.85,
+    envMapIntensity: 1.45,
   });
 
   const mutedBrassHover = new THREE.MeshStandardMaterial({
     color: MUSEUM_PALETTE.mutedBrassHover,
-    roughness: 0.26,
-    metalness: 0.82,
+    roughness: 0.25,
+    metalness: 0.86,
+    envMapIntensity: 1.55,
   });
+
+  if (mode !== 'baked-glb') {
+    const trackOwnedTexture = (texture: THREE.Texture) => {
+      ownedTextures.push(texture);
+    };
+
+    if (!overrides?.floorMap) {
+      applyPhotorealisticPbrToMaterial(floorTravertine, 'stone', {
+        repeat: floorRepeat,
+        color: MUSEUM_PALETTE.travertineDark,
+        anisotropy,
+        trackOwnedTexture,
+      });
+    }
+    if (!overrides?.wallMap) {
+      applyPhotorealisticPbrToMaterial(foyerWallPlaster, 'plaster', {
+        repeat: wallRepeat,
+        color: MUSEUM_PALETTE.foyerPlaster,
+        anisotropy,
+        trackOwnedTexture,
+      });
+      applyPhotorealisticPbrToMaterial(galleryWallPlaster, 'plaster', {
+        repeat: wallRepeat,
+        color: MUSEUM_PALETTE.galleryPlaster,
+        roughness: 0.91,
+        anisotropy,
+        trackOwnedTexture,
+      });
+      applyPhotorealisticPbrToMaterial(recessWallPlaster, 'plaster', {
+        repeat: wallRepeat,
+        color: MUSEUM_PALETTE.recessPlaster,
+        normalScale: [0.46, 0.46],
+        roughness: 0.93,
+        anisotropy,
+        trackOwnedTexture,
+      });
+    }
+
+    applyPhotorealisticPbrToMaterial(architecturalTrim, 'stone', {
+      repeat: [2, 1],
+      color: MUSEUM_PALETTE.architecturalTrim,
+      normalScale: [0.48, 0.48],
+      envMapIntensity: 0.75,
+      anisotropy,
+      trackOwnedTexture,
+    });
+    applyPhotorealisticPbrToMaterial(mutedBrass, 'brass', {
+      repeat: [2, 2],
+      color: MUSEUM_PALETTE.mutedBrass,
+      roughness: 0.32,
+      metalness: 0.85,
+      envMapIntensity: 1.45,
+      anisotropy,
+      trackOwnedTexture,
+    });
+    applyPhotorealisticPbrToMaterial(mutedBrassHover, 'brass', {
+      repeat: [2, 2],
+      color: MUSEUM_PALETTE.mutedBrassHover,
+      roughness: 0.25,
+      metalness: 0.86,
+      envMapIntensity: 1.55,
+      anisotropy,
+      trackOwnedTexture,
+    });
+  }
 
   const coveEmissive = new THREE.MeshStandardMaterial({
     color: MUSEUM_PALETTE.warmCove,
