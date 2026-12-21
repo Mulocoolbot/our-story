@@ -17,6 +17,10 @@ import {
   ENTRY_ZONE_LENGTH,
 } from '@/lib/roomLayout';
 import { ExhibitFrame } from '@/components/canvas/rooms/ExhibitFrame';
+import {
+  DustMotes,
+  type DustLightVolume,
+} from '@/components/canvas/shaders/DustMotes';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -295,6 +299,23 @@ export function DynamicGalleryWing({
         (_, b) => depth / 2 - ENTRY_ZONE_LENGTH - (b + 0.5) * BAY_SPACING
       ),
     [bayCount, depth]
+  );
+
+  const wingLightVolumes = useMemo<DustLightVolume[]>(
+    () =>
+      room.exhibits.slice(0, 6).map((exhibit) => {
+        const inwardSign = exhibit.side === 'left' ? 1 : -1;
+        return {
+          center: [
+            exhibit.position[0] + inwardSign * 0.72,
+            exhibit.position[1] + 1.35,
+            exhibit.position[2],
+          ],
+          radius: 1.35,
+          height: 3.6,
+        };
+      }),
+    [room.exhibits]
   );
 
   const handleSelectExhibit = (exhibitId: string) => {
@@ -709,6 +730,18 @@ export function DynamicGalleryWing({
             onReturnToHub={handleReturnToHub}
           />
         )}
+        <DustMotes
+          count={110}
+          bounds={[
+            Math.max(4, width - 1.0),
+            Math.max(2.5, height - 0.8),
+            Math.max(8, depth - 2.0),
+          ]}
+          position={[0, height / 2, 0]}
+          opacity={0.48}
+          lightVolumes={wingLightVolumes}
+          name={`wing-dust-${room.id}`}
+        />
       </group>
 
       {/* Exhibit Frames placed at World Coordinates from roomLayout */}

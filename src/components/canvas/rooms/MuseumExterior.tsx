@@ -3,12 +3,17 @@
 import { Suspense, useEffect, useMemo } from 'react';
 import { Text, useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
+import { RecessedFloorUplight } from '@/components/canvas/fixtures/LightFixtures';
 import {
   GlbErrorBoundary,
   disposeClonedGlbScene,
   prepareClonedGlbScene,
 } from '@/components/canvas/GlbModelBoundary';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
+import {
+  DustMotes,
+  type DustLightVolume,
+} from '@/components/canvas/shaders/DustMotes';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import {
   DRACO_DECODER_PATH,
@@ -335,6 +340,24 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
     []
   );
 
+  const exteriorLightVolumes = useMemo<DustLightVolume[]>(
+    () => [
+      ...PILLAR_X_POSITIONS.map(
+        (px): DustLightVolume => ({
+          center: [px, 2.2, facadeZ + 1.08],
+          radius: 0.72,
+          height: 4.2,
+        })
+      ),
+      {
+        center: [0, 2.1, facadeZ + 0.65],
+        radius: 2.3,
+        height: 4.0,
+      },
+    ],
+    [facadeZ]
+  );
+
   useEffect(() => {
     return () => {
       dividerMaterial.dispose();
@@ -384,25 +407,44 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         </Text>
 
         {PILLAR_X_POSITIONS.map((px, idx) => (
-          <VolumetricLightShaft
-            key={`facade-uplight-shaft-${idx}`}
-            variant="spotlight"
-            position={[px, 1.85, 1.08]}
-            rotation={[Math.PI, 0, 0]}
-            topRadius={0.52}
-            bottomRadius={0.14}
-            height={3.5}
-            opacity={0.075}
-            color="#F0D4A4"
-          />
+          <group key={`facade-pillar-lighting-${idx}`}>
+            <RecessedFloorUplight
+              shape="square"
+              position={[px, 0.078, 1.08]}
+              active={isZoneActive}
+              intensity={4.4}
+              distance={7.5}
+              color="#F3D6AE"
+              name={`facade-uplight-${idx}`}
+            />
+            <VolumetricLightShaft
+              variant="uplight"
+              position={[px, 2.185, 1.08]}
+              bottomRadius={0.14}
+              topRadius={0.58}
+              height={4.2}
+              opacity={0.09}
+              active={isZoneActive}
+            />
+          </group>
         ))}
 
+        {/* Warm interior lobby spill leaking through grand entrance portal */}
         <pointLight
-          position={[0, 5.2, 1.8]}
-          intensity={isZoneActive ? 2.8 : 0}
-          distance={15}
+          position={[0, 2.8, -0.85]}
+          intensity={isZoneActive ? 14 : 0}
+          distance={12}
           decay={2}
-          color="#F2D7AB"
+          color="#EBC897"
+        />
+
+        <DustMotes
+          count={110}
+          bounds={[16.5, 5.2, 5.4]}
+          position={[0, 2.5, 1.4]}
+          opacity={0.48}
+          lightVolumes={exteriorLightVolumes}
+          name="exterior-dust-motes"
         />
       </group>
     </group>

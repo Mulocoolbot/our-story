@@ -5,11 +5,17 @@ import { useFrame } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
-import { ComputedExhibit } from '@/lib/roomLayout';
+import {
+  ComputedExhibit,
+  EXHIBIT_CENTER_Y,
+  ROOM_HEIGHT,
+} from '@/lib/roomLayout';
+import { CeilingTrackSpotlight } from '@/components/canvas/fixtures/LightFixtures';
 import {
   useZoneActive,
   useZoneEverActivated,
 } from '@/components/canvas/VisibilityZone';
+import { GalleryWallWash } from '@/components/canvas/shaders/GalleryWallWash';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -298,16 +304,6 @@ export function ExhibitFrame({
     [activeMediaTexture]
   );
 
-  const fixtureHousingMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#171614',
-        roughness: 0.55,
-        metalness: 0.6,
-      }),
-    []
-  );
-
   useEffect(() => {
     return () => {
       placeholderCanvasMaterial.dispose();
@@ -320,11 +316,21 @@ export function ExhibitFrame({
     };
   }, [mediaMaterial]);
 
-  useEffect(() => {
-    return () => {
-      fixtureHousingMaterial.dispose();
-    };
-  }, [fixtureHousingMaterial]);
+  const ceilingLocalY = ROOM_HEIGHT - EXHIBIT_CENTER_Y;
+  const floorLocalY = -EXHIBIT_CENTER_Y;
+  const spotLocalZ = 1.35;
+  const stemLength = 0.24;
+  const pivotLocalY = ceilingLocalY - stemLength;
+  const aimDist = Math.hypot(pivotLocalY, spotLocalZ);
+  const shaftPitchX = Math.atan2(spotLocalZ, pivotLocalY);
+  const shaftHeight = 3.25;
+  const nozzleOffset = 0.125;
+  const distToShaftMid = nozzleOffset + shaftHeight / 2;
+  const shaftCenter: [number, number, number] = [
+    0,
+    pivotLocalY - distToShaftMid * (pivotLocalY / aimDist),
+    spotLocalZ - distToShaftMid * (spotLocalZ / aimDist),
+  ];
 
   const currentBrassMaterial = active ? brassHoverMaterial : brassMaterial;
   const statusLabel =
@@ -476,40 +482,57 @@ export function ExhibitFrame({
         </group>
       )}
 
-      {/* Ceiling Track Lamp Head & Volumetric Spotlight Cone */}
-      <group position={[0, 3.15, 0.95]} rotation={[0.32, 0, 0]}>
-        <mesh raycast={NOOP_RAYCAST} material={fixtureHousingMaterial}>
-          <cylinderGeometry args={[0.055, 0.075, 0.2, 16]} />
-        </mesh>
-        <mesh
-          position={[0, -0.1, 0]}
-          raycast={NOOP_RAYCAST}
-          material={currentBrassMaterial}
-        >
-          <cylinderGeometry args={[0.068, 0.068, 0.02, 16]} />
-        </mesh>
-      </group>
-
-      <VolumetricLightShaft
-        variant="spotlight"
-        position={[0, 1.48, 0.48]}
-        rotation={[0.3, 0, 0]}
-        topRadius={0.15}
-        bottomRadius={Math.max(0.95, frameW * 0.56)}
-        height={3.35}
-        opacity={active ? 0.135 : 0.085}
+      {/* Physical Ceiling Track Spotlight Aimed Directly at Frame Center */}
+      <CeilingTrackSpotlight
+        position={[0, ceilingLocalY, spotLocalZ]}
+        targetPosition={[0, 0, 0]}
+        trackAxis="x"
+        stemLength={stemLength}
+        active={isZoneActive}
+        name={`spotlight-${exhibit.id}`}
       />
 
-      {/* Focused Warm Gallery Accent Light (Active Hover / Inspect Only) */}
-      {active && (
-        <pointLight
-          position={[0, 1.55, 0.95]}
-          intensity={isZoneActive ? 2.4 : 0}
-          distance={4.8}
-          decay={2}
-          color="#FFE6BD"
-        />
-      )}
+      {/* Volumetric Spotlight Cone Starting at Nozzle Lens */}
+      <VolumetricLightShaft
+        variant="spotlight"
+        position={shaftCenter}
+        rotation={[shaftPitchX, 0, 0]}
+        topRadius={0.055}
+        bottomRadius={Math.max(0.95, frameW * 0.54)}
+        height={shaftHeight}
+        opacity={active ? 0.125 : 0.085}
+        active={isZoneActive}
+      />
+
+      {/* Gallery Plaster Wall-Wash Scallop Behind/Above Frame */}
+      <GalleryWallWash
+        variant="scallop"
+        position={[0, 0.58, -0.06]}
+        size={[Math.max(3.6, frameW + 2.0), 4.55]}
+        opacity={active ? 0.24 : 0.17}
+        active={isZoneActive}
+        name={`wall-wash-${exhibit.id}`}
+      />
+
+      {/* Soft Oval Floor Reflection Pool Below Exhibit Bay */}
+      <GalleryWallWash
+        variant="floor-pool"
+        shape="oval"
+        position={[0, floorLocalY + 0.012, 0.95]}
+        size={[Math.max(2.6, frameW + 0.9), 2.2]}
+        opacity={active ? 0.11 : 0.075}
+        active={isZoneActive}
+        name={`floor-pool-${exhibit.id}`}
+      />
+
+      {/* Calibrated Motivated Exhibit Accent Light */}
+      <pointLight
+        position={[0, 1.55, 0.95]}
+        intensity={isZoneActive ? (active ? 6.2 : 4.6) : 0}
+        distance={6.2}
+        decay={2}
+        color="#F3D9B2"
+      />
     </group>
   );
 }

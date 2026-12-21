@@ -2428,4 +2428,109 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     ).toEqual([]);
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-34: Motivated Lighting, Wall-Wash & Tyndall Dust Shader Integrity', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+
+    const errors = attachErrorCollectors(page);
+    const webglWarnings: string[] = [];
+    const fallbackWarnings: string[] = [];
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        (msg.type() === 'warning' || msg.type() === 'error') &&
+        /THREE\.WebGLProgram|Shader Error|WebGL:\s*INVALID_|GL_INVALID_/i.test(
+          text
+        )
+      ) {
+        webglWarnings.push(`[${msg.type()}] ${text}`);
+      }
+      if (msg.type() === 'warning' && text.includes('[GlbErrorBoundary]')) {
+        fallbackWarnings.push(text);
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (window as unknown as { __lostCount34?: number }).__lostCount34 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (window as unknown as { __lostCount34?: number }).__lostCount34 =
+          ((window as unknown as { __lostCount34?: number }).__lostCount34 ??
+            0) + 1;
+      });
+    });
+
+    const hud = getHud(page);
+
+    // 1. Exterior: pillar floor uplights, uplight volumetric shafts, portal spill & Tyndall dust
+    await expect(hud).toHaveAttribute('data-nav-mode', 'exterior');
+    await page.waitForTimeout(500);
+
+    // 2. Exterior -> Hub: skylight diffuser, volumetric shaft, floor pool, monument rail light & dust
+    await scrollExteriorToHub(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    await page.waitForTimeout(500);
+
+    // 3. Hub -> Wing A: track spotlights, cones, wall-wash scallops, floor pools & Tyndall dust
+    await enterWingFromHub(page, 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    let sawAligned = false;
+    for (let step = 0; step < 24; step++) {
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+      if ((await hud.getAttribute('data-exhibit-aligned')) === 'true') {
+        sawAligned = true;
+        break;
+      }
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(240);
+    }
+    expect(sawAligned).toBe(true);
+    await page.waitForTimeout(500);
+
+    // 4. Return to Hub
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+    await page.waitForTimeout(700);
+
+    // 5. Hub -> Wing B: verify second wing motivated lights & shaders
+    await enterWingFromHub(page, 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await scrollCanvasWheel(page, 120, 4, 140);
+    await page.waitForTimeout(500);
+
+    // 6. Final WebGL / shader / context-loss integrity checks
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount34?: number }).__lostCount34 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      webglWarnings,
+      `Unexpected WebGL shader warning/error: ${webglWarnings.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
 });

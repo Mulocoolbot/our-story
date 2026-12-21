@@ -23,13 +23,21 @@ import {
 } from '@/lib/roomLayout';
 import { CAMERA_RADIUS } from '@/lib/spatialCollision';
 import {
+  MonumentRailLight,
+  SkylightDiffuserPanel,
+} from '@/components/canvas/fixtures/LightFixtures';
+import {
   GlbErrorBoundary,
   disposeClonedGlbScene,
   prepareClonedGlbScene,
 } from '@/components/canvas/GlbModelBoundary';
 import { MuseumDirectoryMap } from '@/components/canvas/rooms/MuseumDirectoryMap';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
-import { DustMotes } from '@/components/canvas/shaders/DustMotes';
+import {
+  DustMotes,
+  type DustLightVolume,
+} from '@/components/canvas/shaders/DustMotes';
+import { GalleryWallWash } from '@/components/canvas/shaders/GalleryWallWash';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -636,6 +644,27 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
     resolvedHub.mapPosition[2] - resolvedHub.origin[2],
   ];
 
+  const hubOriginX = resolvedHub.origin[0];
+  const hubOriginZ = resolvedHub.origin[2];
+  const mapPosX = resolvedHub.mapPosition[0];
+  const mapPosZ = resolvedHub.mapPosition[2];
+
+  const hubLightVolumes = useMemo<DustLightVolume[]>(
+    () => [
+      {
+        center: [hubOriginX, height * 0.5, hubOriginZ + SKYLIGHT_CENTER_Z],
+        radius: 2.85,
+        height: 6.2,
+      },
+      {
+        center: [mapPosX, 1.75, mapPosZ + 0.35],
+        radius: 1.55,
+        height: 2.4,
+      },
+    ],
+    [hubOriginX, hubOriginZ, mapPosX, mapPosZ, height]
+  );
+
   // Minimalist rear-east staircase coordinates (10 treads climbing toward -Z)
   const stairSteps = useMemo(() => {
     const count = 10;
@@ -704,20 +733,37 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         </mesh>
       ))}
 
-      {/* Skylight Volumetric Shaft & Floating Dust Motes */}
+      {/* Skylight Diffuser Panel, Volumetric Shaft, Floor Pool & Tyndall Dust Motes */}
+      <SkylightDiffuserPanel
+        position={[0, height + 0.36, SKYLIGHT_CENTER_Z]}
+        size={[SKYLIGHT_WIDTH - 0.08, SKYLIGHT_DEPTH - 0.08]}
+        active={isZoneActive}
+      />
       <VolumetricLightShaft
         variant="skylight"
-        position={[0, 3.6, SKYLIGHT_CENTER_Z]}
-        topRadius={2.0}
-        bottomRadius={3.4}
-        height={5.6}
-        opacity={0.11}
+        position={[0, 3.38, SKYLIGHT_CENTER_Z]}
+        topRadius={2.35}
+        bottomRadius={3.45}
+        height={6.64}
+        opacity={0.105}
+        active={isZoneActive}
+      />
+      <GalleryWallWash
+        variant="floor-pool"
+        shape="rect"
+        position={[0, 0.012, SKYLIGHT_CENTER_Z]}
+        size={[6.4, 5.8]}
+        opacity={0.13}
+        active={isZoneActive}
+        name="hub-skylight-floor-pool"
       />
       <DustMotes
-        count={150}
-        bounds={[6.2, 5.2, 6.2]}
-        position={[0, 3.1, SKYLIGHT_CENTER_Z]}
-        opacity={0.34}
+        count={130}
+        bounds={[11.0, 5.6, 10.5]}
+        position={[0, 3.0, -1.2]}
+        opacity={0.5}
+        lightVolumes={hubLightVolumes}
+        name="hub-dust-motes"
       />
 
       {/* Segmented Back Wall & Directly Clickable Gallery Wing Portals */}
@@ -895,13 +941,15 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         hidePedestal={isGlbActive}
       />
 
-      {/* Soft Non-Shadow PointLight illuminating the Directory Map */}
-      <pointLight
-        position={[localMapPos[0], 4.1, localMapPos[2] + 0.9]}
-        intensity={isZoneActive ? 2.6 : 0}
-        distance={10}
-        decay={2}
-        color="#F3D9B2"
+      {/* Motivated Gallery Rail Light illuminating the Directory Map */}
+      <MonumentRailLight
+        position={[localMapPos[0], 2.71, localMapPos[2] + 0.03]}
+        width={2.48}
+        rotationY={resolvedHub.mapRotationY}
+        armDepth={0.34}
+        emitLight
+        intensity={2.8}
+        active={isZoneActive}
       />
     </group>
   );
