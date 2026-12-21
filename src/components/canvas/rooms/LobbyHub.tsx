@@ -1,11 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
-import { Text, useTexture } from '@react-three/drei';
+import { Text, useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { DEFAULT_FLOOR, type RoomConfig } from '@/data/rooms.config';
 import { audioManager } from '@/lib/audioManager';
+import {
+  DRACO_DECODER_PATH,
+  LOBBY_HUB_GLB,
+  configureGltfDecoder,
+} from '@/lib/gltfLoaderConfig';
 import {
   MUSEUM_CC0_TEXTURE_PATHS,
   type MuseumMaterialSet,
@@ -18,11 +23,18 @@ import {
   getHubPortalPlacements,
 } from '@/lib/roomLayout';
 import { CAMERA_RADIUS } from '@/lib/spatialCollision';
+import {
+  GlbErrorBoundary,
+  disposeClonedGlbScene,
+  prepareClonedGlbScene,
+} from '@/components/canvas/GlbModelBoundary';
 import { MuseumDirectoryMap } from '@/components/canvas/rooms/MuseumDirectoryMap';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { DustMotes } from '@/components/canvas/shaders/DustMotes';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
+
+configureGltfDecoder();
 
 export interface LobbyHubProps {
   hub?: ComputedHubLayout;
@@ -36,6 +48,254 @@ const DRAG_CLICK_THRESHOLD_PX = 5;
 const SKYLIGHT_WIDTH = 5.4;
 const SKYLIGHT_DEPTH = 4.8;
 const SKYLIGHT_CENTER_Z = -0.5;
+const GLB_BACK_OPENING_HALF_W = 7.25;
+
+interface LobbyHubGlbModelProps {
+  onActiveChange: (active: boolean) => void;
+}
+
+function LobbyHubGlbModel({ onActiveChange }: LobbyHubGlbModelProps) {
+  const { scene } = useGLTF(LOBBY_HUB_GLB, DRACO_DECODER_PATH);
+  const clonedScene = useMemo(() => prepareClonedGlbScene(scene), [scene]);
+
+  useEffect(() => {
+    onActiveChange(true);
+    return () => {
+      onActiveChange(false);
+    };
+  }, [onActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      disposeClonedGlbScene(clonedScene);
+    };
+  }, [clonedScene]);
+
+  return <primitive object={clonedScene} />;
+}
+
+interface ProceduralLobbyFallbackProps {
+  width: number;
+  height: number;
+  depth: number;
+  sideWallDepth: number;
+  sideWallCenterZ: number;
+  skyFrontZ: number;
+  skyBackZ: number;
+  frontCeilingDepth: number;
+  backCeilingDepth: number;
+  sideCeilingWidth: number;
+  cornerPilasterPositions: Array<[number, number]>;
+  materials: MuseumMaterialSet;
+}
+
+function ProceduralLobbyFallback({
+  width,
+  height,
+  depth,
+  sideWallDepth,
+  sideWallCenterZ,
+  skyFrontZ,
+  skyBackZ,
+  frontCeilingDepth,
+  backCeilingDepth,
+  sideCeilingWidth,
+  cornerPilasterPositions,
+  materials,
+}: ProceduralLobbyFallbackProps) {
+  const backWallZ = -depth / 2;
+
+  return (
+    <group name="lobby-hub-procedural-fallback">
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0, 0]}
+        receiveShadow
+        material={materials.floorTravertine}
+      >
+        <planeGeometry args={[width, depth]} />
+      </mesh>
+
+      <mesh position={[0, 0.004, skyFrontZ]} material={materials.mutedBrass}>
+        <boxGeometry args={[SKYLIGHT_WIDTH + 0.8, 0.008, 0.028]} />
+      </mesh>
+      <mesh position={[0, 0.004, skyBackZ]} material={materials.mutedBrass}>
+        <boxGeometry args={[SKYLIGHT_WIDTH + 0.8, 0.008, 0.028]} />
+      </mesh>
+      {([-1.6, 1.6] as const).map((x) => (
+        <mesh
+          key={`hub-runner-inlay-${x}`}
+          position={[x, 0.004, 4.8]}
+          material={materials.mutedBrass}
+        >
+          <boxGeometry args={[0.026, 0.008, 5.2]} />
+        </mesh>
+      ))}
+
+      <mesh
+        rotation={[Math.PI / 2, 0, 0]}
+        position={[0, height, skyFrontZ + frontCeilingDepth / 2]}
+        material={materials.architecturalTrim}
+      >
+        <planeGeometry args={[width, frontCeilingDepth]} />
+      </mesh>
+      <mesh
+        rotation={[Math.PI / 2, 0, 0]}
+        position={[0, height, backWallZ + backCeilingDepth / 2]}
+        material={materials.architecturalTrim}
+      >
+        <planeGeometry args={[width, backCeilingDepth]} />
+      </mesh>
+      <mesh
+        rotation={[Math.PI / 2, 0, 0]}
+        position={[
+          -(SKYLIGHT_WIDTH / 2 + sideCeilingWidth / 2),
+          height,
+          SKYLIGHT_CENTER_Z,
+        ]}
+        material={materials.architecturalTrim}
+      >
+        <planeGeometry args={[sideCeilingWidth, SKYLIGHT_DEPTH]} />
+      </mesh>
+      <mesh
+        rotation={[Math.PI / 2, 0, 0]}
+        position={[
+          SKYLIGHT_WIDTH / 2 + sideCeilingWidth / 2,
+          height,
+          SKYLIGHT_CENTER_Z,
+        ]}
+        material={materials.architecturalTrim}
+      >
+        <planeGeometry args={[sideCeilingWidth, SKYLIGHT_DEPTH]} />
+      </mesh>
+
+      <group position={[0, height, SKYLIGHT_CENTER_Z]}>
+        <mesh position={[0, 0.45, 0]} material={materials.skylightDiffuser}>
+          <boxGeometry args={[SKYLIGHT_WIDTH, 0.06, SKYLIGHT_DEPTH]} />
+        </mesh>
+        <mesh
+          position={[0, 0.22, SKYLIGHT_DEPTH / 2]}
+          material={materials.foyerWallPlaster}
+        >
+          <boxGeometry args={[SKYLIGHT_WIDTH + 0.16, 0.46, 0.14]} />
+        </mesh>
+        <mesh
+          position={[0, 0.22, -SKYLIGHT_DEPTH / 2]}
+          material={materials.foyerWallPlaster}
+        >
+          <boxGeometry args={[SKYLIGHT_WIDTH + 0.16, 0.46, 0.14]} />
+        </mesh>
+        <mesh
+          position={[-SKYLIGHT_WIDTH / 2, 0.22, 0]}
+          material={materials.foyerWallPlaster}
+        >
+          <boxGeometry args={[0.14, 0.46, SKYLIGHT_DEPTH]} />
+        </mesh>
+        <mesh
+          position={[SKYLIGHT_WIDTH / 2, 0.22, 0]}
+          material={materials.foyerWallPlaster}
+        >
+          <boxGeometry args={[0.14, 0.46, SKYLIGHT_DEPTH]} />
+        </mesh>
+        <mesh
+          position={[0, 0.02, SKYLIGHT_DEPTH / 2 - 0.04]}
+          material={materials.coveEmissive}
+        >
+          <boxGeometry args={[SKYLIGHT_WIDTH - 0.1, 0.025, 0.03]} />
+        </mesh>
+        <mesh
+          position={[0, 0.02, -SKYLIGHT_DEPTH / 2 + 0.04]}
+          material={materials.coveEmissive}
+        >
+          <boxGeometry args={[SKYLIGHT_WIDTH - 0.1, 0.025, 0.03]} />
+        </mesh>
+      </group>
+
+      {([-1, 1] as const).map((sign) => (
+        <group
+          key={`hub-side-wall-${sign}`}
+          position={[sign * (width / 2), 0, sideWallCenterZ]}
+        >
+          <mesh
+            rotation={[0, sign === -1 ? Math.PI / 2 : -Math.PI / 2, 0]}
+            position={[0, height / 2, 0]}
+            receiveShadow
+            material={materials.foyerWallPlaster}
+          >
+            <planeGeometry args={[sideWallDepth, height]} />
+          </mesh>
+          <mesh
+            position={[-sign * 0.05, 0.1, 0]}
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[0.1, 0.2, sideWallDepth]} />
+          </mesh>
+          <mesh
+            position={[-sign * 0.05, height - 0.12, 0]}
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[0.12, 0.24, sideWallDepth]} />
+          </mesh>
+          {([-3.6, 3.2] as const).map((panelZ, pIdx) => (
+            <group
+              key={`hub-wall-panel-${sign}-${pIdx}`}
+              position={[-sign * 0.04, 2.75, panelZ]}
+            >
+              <mesh material={materials.recessWallPlaster}>
+                <boxGeometry args={[0.06, 3.4, 4.4]} />
+              </mesh>
+              <mesh
+                position={[-sign * 0.03, 1.7, 0]}
+                material={materials.mutedBrass}
+              >
+                <boxGeometry args={[0.02, 0.024, 4.44]} />
+              </mesh>
+              <mesh
+                position={[-sign * 0.03, -1.7, 0]}
+                material={materials.mutedBrass}
+              >
+                <boxGeometry args={[0.02, 0.024, 4.44]} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+
+      {cornerPilasterPositions.map(([px, pz], idx) => (
+        <group key={`hub-pilaster-${idx}`} position={[px, 0, pz]}>
+          <mesh
+            position={[0, 0.12, 0]}
+            castShadow
+            receiveShadow
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[0.56, 0.24, 0.56]} />
+          </mesh>
+          <mesh position={[0, 0.25, 0]} material={materials.mutedBrass}>
+            <boxGeometry args={[0.52, 0.024, 0.52]} />
+          </mesh>
+          <mesh
+            position={[0, height / 2, 0]}
+            castShadow
+            receiveShadow
+            material={materials.foyerWallPlaster}
+          >
+            <boxGeometry args={[0.44, height - 0.48, 0.44]} />
+          </mesh>
+          <mesh position={[0, height - 0.24, 0]} material={materials.mutedBrass}>
+            <boxGeometry args={[0.52, 0.024, 0.52]} />
+          </mesh>
+          <mesh
+            position={[0, height - 0.11, 0]}
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[0.58, 0.22, 0.58]} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
 
 interface HubWingPortalProps {
   wing: ComputedRoom;
@@ -257,6 +517,7 @@ function HubWingPortal({
 
 export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
   const isZoneActive = useZoneActive();
+  const [isGlbActive, setIsGlbActive] = useState(false);
   const storeLayout = useMuseumStore((state) => state.layout);
   const storeRooms = useMuseumStore((state) => state.rooms);
   const activeRoomId = useMuseumStore((state) => state.activeRoomId);
@@ -414,120 +675,55 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
   const handrailLength = Math.hypot(stairRise, stairRun);
   const handrailPitch = Math.atan2(stairRise, stairRun);
 
+  const handleGlbActiveChange = useCallback((active: boolean) => {
+    setIsGlbActive(active);
+  }, []);
+
+  const handleGlbError = useCallback(() => {
+    setIsGlbActive(false);
+  }, []);
+
   const handleEnterWing = (roomId: string) => {
     audioManager.playArtifactClick();
     setHasInteractedAudio(true);
     enterRoom(roomId);
   };
 
+  const lobbyFallback = (
+    <ProceduralLobbyFallback
+      width={width}
+      height={height}
+      depth={depth}
+      sideWallDepth={sideWallDepth}
+      sideWallCenterZ={sideWallCenterZ}
+      skyFrontZ={skyFrontZ}
+      skyBackZ={skyBackZ}
+      frontCeilingDepth={frontCeilingDepth}
+      backCeilingDepth={backCeilingDepth}
+      sideCeilingWidth={sideCeilingWidth}
+      cornerPilasterPositions={cornerPilasterPositions}
+      materials={materials}
+    />
+  );
+
   return (
-    <group name="lobby-hub" position={resolvedHub.origin}>
-      {/* Dark Travertine Floor */}
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0, 0]}
-        receiveShadow
-        material={materials.floorTravertine}
-      >
-        <planeGeometry args={[width, depth]} />
-      </mesh>
+    <group name="lobby-hub" position={resolvedHub.origin} visible={isZoneActive}>
+      <GlbErrorBoundary fallback={lobbyFallback} onError={handleGlbError}>
+        <Suspense fallback={lobbyFallback}>
+          <LobbyHubGlbModel onActiveChange={handleGlbActiveChange} />
+        </Suspense>
+      </GlbErrorBoundary>
 
-      {/* Brushed Muted Brass Floor Inlays framing the Skylight Pool & Axial Approach */}
-      <mesh
-        position={[0, 0.004, skyFrontZ]}
-        material={materials.mutedBrass}
-      >
-        <boxGeometry args={[SKYLIGHT_WIDTH + 0.8, 0.008, 0.028]} />
-      </mesh>
-      <mesh
-        position={[0, 0.004, skyBackZ]}
-        material={materials.mutedBrass}
-      >
-        <boxGeometry args={[SKYLIGHT_WIDTH + 0.8, 0.008, 0.028]} />
-      </mesh>
-      {([-1.6, 1.6] as const).map((x) => (
-        <mesh
-          key={`hub-runner-inlay-${x}`}
-          position={[x, 0.004, 4.8]}
-          material={materials.mutedBrass}
-        >
-          <boxGeometry args={[0.026, 0.008, 5.2]} />
-        </mesh>
-      ))}
-
-      {/* Directional Floor Brass Inlays Leading Toward Each Wing Portal */}
+      {/* Directional Floor Brass Inlays Leading Toward Each Dynamic Wing Portal */}
       {portalXs.map((px, idx) => (
         <mesh
           key={`portal-floor-inlay-${idx}`}
-          position={[px, 0.004, -5.8]}
+          position={[px, 0.005, -5.8]}
           material={materials.mutedBrass}
         >
           <boxGeometry args={[0.026, 0.008, 3.8]} />
         </mesh>
       ))}
-
-      {/* Recessed Coffered Skylight Ceiling */}
-      <mesh
-        rotation={[Math.PI / 2, 0, 0]}
-        position={[0, height, skyFrontZ + frontCeilingDepth / 2]}
-        material={materials.architecturalTrim}
-      >
-        <planeGeometry args={[width, frontCeilingDepth]} />
-      </mesh>
-      <mesh
-        rotation={[Math.PI / 2, 0, 0]}
-        position={[0, height, backWallZ + backCeilingDepth / 2]}
-        material={materials.architecturalTrim}
-      >
-        <planeGeometry args={[width, backCeilingDepth]} />
-      </mesh>
-      <mesh
-        rotation={[Math.PI / 2, 0, 0]}
-        position={[
-          -(SKYLIGHT_WIDTH / 2 + sideCeilingWidth / 2),
-          height,
-          SKYLIGHT_CENTER_Z,
-        ]}
-        material={materials.architecturalTrim}
-      >
-        <planeGeometry args={[sideCeilingWidth, SKYLIGHT_DEPTH]} />
-      </mesh>
-      <mesh
-        rotation={[Math.PI / 2, 0, 0]}
-        position={[
-          SKYLIGHT_WIDTH / 2 + sideCeilingWidth / 2,
-          height,
-          SKYLIGHT_CENTER_Z,
-        ]}
-        material={materials.architecturalTrim}
-      >
-        <planeGeometry args={[sideCeilingWidth, SKYLIGHT_DEPTH]} />
-      </mesh>
-
-      {/* Skylight Coffer Well, Cove Rim & Emissive Diffuser */}
-      <group position={[0, height, SKYLIGHT_CENTER_Z]}>
-        <mesh position={[0, 0.45, 0]} material={materials.skylightDiffuser}>
-          <boxGeometry args={[SKYLIGHT_WIDTH, 0.06, SKYLIGHT_DEPTH]} />
-        </mesh>
-        <mesh position={[0, 0.22, SKYLIGHT_DEPTH / 2]} material={materials.foyerWallPlaster}>
-          <boxGeometry args={[SKYLIGHT_WIDTH + 0.16, 0.46, 0.14]} />
-        </mesh>
-        <mesh position={[0, 0.22, -SKYLIGHT_DEPTH / 2]} material={materials.foyerWallPlaster}>
-          <boxGeometry args={[SKYLIGHT_WIDTH + 0.16, 0.46, 0.14]} />
-        </mesh>
-        <mesh position={[-SKYLIGHT_WIDTH / 2, 0.22, 0]} material={materials.foyerWallPlaster}>
-          <boxGeometry args={[0.14, 0.46, SKYLIGHT_DEPTH]} />
-        </mesh>
-        <mesh position={[SKYLIGHT_WIDTH / 2, 0.22, 0]} material={materials.foyerWallPlaster}>
-          <boxGeometry args={[0.14, 0.46, SKYLIGHT_DEPTH]} />
-        </mesh>
-        <mesh position={[0, 0.02, SKYLIGHT_DEPTH / 2 - 0.04]} material={materials.coveEmissive}>
-          <boxGeometry args={[SKYLIGHT_WIDTH - 0.1, 0.025, 0.03]} />
-        </mesh>
-        <mesh position={[0, 0.02, -SKYLIGHT_DEPTH / 2 + 0.04]} material={materials.coveEmissive}>
-          <boxGeometry args={[SKYLIGHT_WIDTH - 0.1, 0.025, 0.03]} />
-        </mesh>
-      </group>
 
       {/* Skylight Volumetric Shaft & Floating Dust Motes */}
       <VolumetricLightShaft
@@ -545,133 +741,63 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         opacity={0.34}
       />
 
-      {/* Panelled West & East Walls */}
-      {([-1, 1] as const).map((sign) => (
-        <group
-          key={`hub-side-wall-${sign}`}
-          position={[sign * (width / 2), 0, sideWallCenterZ]}
-        >
-          <mesh
-            rotation={[0, sign === -1 ? Math.PI / 2 : -Math.PI / 2, 0]}
-            position={[0, height / 2, 0]}
-            receiveShadow
-            material={materials.foyerWallPlaster}
-          >
-            <planeGeometry args={[sideWallDepth, height]} />
-          </mesh>
-          {/* Baseboard & Crown Trim */}
-          <mesh
-            position={[-sign * 0.05, 0.1, 0]}
-            material={materials.architecturalTrim}
-          >
-            <boxGeometry args={[0.1, 0.2, sideWallDepth]} />
-          </mesh>
-          <mesh
-            position={[-sign * 0.05, height - 0.12, 0]}
-            material={materials.architecturalTrim}
-          >
-            <boxGeometry args={[0.12, 0.24, sideWallDepth]} />
-          </mesh>
-
-          {/* Two Architectural Recessed Wall Panels Framed in Muted Brass */}
-          {([-3.6, 3.2] as const).map((panelZ, pIdx) => (
-            <group
-              key={`hub-wall-panel-${sign}-${pIdx}`}
-              position={[-sign * 0.04, 2.75, panelZ]}
-            >
-              <mesh material={materials.recessWallPlaster}>
-                <boxGeometry args={[0.06, 3.4, 4.4]} />
-              </mesh>
-              <mesh position={[-sign * 0.03, 1.7, 0]} material={materials.mutedBrass}>
-                <boxGeometry args={[0.02, 0.024, 4.44]} />
-              </mesh>
-              <mesh position={[-sign * 0.03, -1.7, 0]} material={materials.mutedBrass}>
-                <boxGeometry args={[0.02, 0.024, 4.44]} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      ))}
-
-      {/* 4 Symmetrical Architectural Corner Pilasters */}
-      {cornerPilasterPositions.map(([px, pz], idx) => (
-        <group key={`hub-pilaster-${idx}`} position={[px, 0, pz]}>
-          <mesh
-            position={[0, 0.12, 0]}
-            castShadow
-            receiveShadow
-            material={materials.architecturalTrim}
-          >
-            <boxGeometry args={[0.56, 0.24, 0.56]} />
-          </mesh>
-          <mesh position={[0, 0.25, 0]} material={materials.mutedBrass}>
-            <boxGeometry args={[0.52, 0.024, 0.52]} />
-          </mesh>
-          <mesh
-            position={[0, height / 2, 0]}
-            castShadow
-            receiveShadow
-            material={materials.foyerWallPlaster}
-          >
-            <boxGeometry args={[0.44, height - 0.48, 0.44]} />
-          </mesh>
-          <mesh position={[0, height - 0.24, 0]} material={materials.mutedBrass}>
-            <boxGeometry args={[0.52, 0.024, 0.52]} />
-          </mesh>
-          <mesh
-            position={[0, height - 0.11, 0]}
-            material={materials.architecturalTrim}
-          >
-            <boxGeometry args={[0.58, 0.22, 0.58]} />
-          </mesh>
-        </group>
-      ))}
-
       {/* Segmented Back Wall & Directly Clickable Gallery Wing Portals */}
       <group name="hub-back-wall">
         {backWallSegments.piers.map((pier, idx) => {
-          const pierW = pier.maxX - pier.minX;
-          const pierCenterX = (pier.minX + pier.maxX) / 2;
+          const minX = isGlbActive
+            ? Math.max(pier.minX, -GLB_BACK_OPENING_HALF_W)
+            : pier.minX;
+          const maxX = isGlbActive
+            ? Math.min(pier.maxX, GLB_BACK_OPENING_HALF_W)
+            : pier.maxX;
+          const pierW = maxX - minX;
+          if (pierW <= 0.02) {
+            return null;
+          }
+          const pierCenterX = (minX + maxX) / 2;
+          const pierHeight = isGlbActive ? HUB_PORTAL_HEIGHT : height;
+          const pierDepth = isGlbActive ? 0.352 : 0.36;
           return (
             <group key={`hub-back-pier-${idx}`}>
               <mesh
-                position={[pierCenterX, height / 2, backWallZ]}
+                position={[pierCenterX, pierHeight / 2, backWallZ]}
                 receiveShadow
                 castShadow
                 material={materials.foyerWallPlaster}
               >
-                <boxGeometry args={[pierW, height, 0.36]} />
+                <boxGeometry args={[pierW, pierHeight, pierDepth]} />
               </mesh>
               <mesh
-                position={[pierCenterX, 0.1, backWallZ + 0.2]}
+                position={[pierCenterX, 0.1, backWallZ + 0.205]}
                 material={materials.architecturalTrim}
               >
-                <boxGeometry args={[pierW, 0.2, 0.08]} />
+                <boxGeometry args={[pierW, 0.2, 0.07]} />
               </mesh>
             </group>
           );
         })}
 
-        {backWallSegments.lintels.map((lintel) => {
-          const lintelW = lintel.maxX - lintel.minX;
-          const lintelH = height - HUB_PORTAL_HEIGHT;
-          const lintelCenterX = (lintel.minX + lintel.maxX) / 2;
-          return (
-            <mesh
-              key={`hub-back-lintel-${lintel.wingId}`}
-              position={[
-                lintelCenterX,
-                HUB_PORTAL_HEIGHT + lintelH / 2,
-                backWallZ,
-              ]}
-              receiveShadow
-              castShadow
-              material={materials.foyerWallPlaster}
-            >
-              <boxGeometry args={[lintelW, lintelH, 0.36]} />
-            </mesh>
-          );
-        })}
+        {!isGlbActive &&
+          backWallSegments.lintels.map((lintel) => {
+            const lintelW = lintel.maxX - lintel.minX;
+            const lintelH = height - HUB_PORTAL_HEIGHT;
+            const lintelCenterX = (lintel.minX + lintel.maxX) / 2;
+            return (
+              <mesh
+                key={`hub-back-lintel-${lintel.wingId}`}
+                position={[
+                  lintelCenterX,
+                  HUB_PORTAL_HEIGHT + lintelH / 2,
+                  backWallZ,
+                ]}
+                receiveShadow
+                castShadow
+                material={materials.foyerWallPlaster}
+              >
+                <boxGeometry args={[lintelW, lintelH, 0.36]} />
+              </mesh>
+            );
+          })}
 
         {floor1Wings.map((wing, idx) => (
           <HubWingPortal
@@ -787,6 +913,7 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         rotationY={resolvedHub.mapRotationY}
         rooms={resolvedRooms}
         materials={materials}
+        hidePedestal={isGlbActive}
       />
 
       {/* Soft Non-Shadow PointLight illuminating the Directory Map */}

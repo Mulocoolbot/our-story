@@ -74,6 +74,11 @@ const EXTERIOR_PILLAR_HALF_SIZE = 0.4;
 const EXTERIOR_PILLAR_HEIGHT = 6.66;
 
 export const HUB_PORTAL_HEIGHT = 3.5;
+export const HUB_BENCH_WIDTH = 0.76;
+export const HUB_BENCH_HEIGHT = 0.46;
+export const HUB_BENCH_LENGTH = 2.6;
+export const HUB_BENCH_X_OFFSET = 5.4;
+export const HUB_BENCH_LOCAL_Z = 1.2;
 const WALL_THICKNESS = 0.36;
 const DIRECTORY_MAP_HALF_WIDTH = 1.38;
 const DIRECTORY_MAP_HALF_DEPTH = 0.36;
@@ -419,6 +424,33 @@ function buildSpatialWorldBounds(
     minZ: hub.mapPosition[2] - DIRECTORY_MAP_HALF_DEPTH,
     maxZ: hub.mapPosition[2] + DIRECTORY_MAP_HALF_DEPTH,
   });
+
+  // Symmetrical stone gallery benches (aligned with scripts/blender/build_lobby_hub.py)
+  const benchWorldZ = hub.origin[2] + HUB_BENCH_LOCAL_Z;
+  const benchHalfW = HUB_BENCH_WIDTH / 2;
+  const benchHalfL = HUB_BENCH_LENGTH / 2;
+  obstacles.push(
+    {
+      id: 'obstacle-hub-bench-left',
+      minX: -HUB_BENCH_X_OFFSET - benchHalfW,
+      maxX: -HUB_BENCH_X_OFFSET + benchHalfW,
+      minY: 0,
+      maxY: HUB_BENCH_HEIGHT,
+      minZ: benchWorldZ - benchHalfL,
+      maxZ: benchWorldZ + benchHalfL,
+      blockStandingBody: true,
+    },
+    {
+      id: 'obstacle-hub-bench-right',
+      minX: HUB_BENCH_X_OFFSET - benchHalfW,
+      maxX: HUB_BENCH_X_OFFSET + benchHalfW,
+      minY: 0,
+      maxY: HUB_BENCH_HEIGHT,
+      minZ: benchWorldZ - benchHalfL,
+      maxZ: benchWorldZ + benchHalfL,
+      blockStandingBody: true,
+    }
+  );
 
   // Hub back wall segmented around Floor 1 wing portals
   const floor1Wings = wings.filter((wing) => wing.floor === DEFAULT_FLOOR);

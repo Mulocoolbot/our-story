@@ -18,6 +18,7 @@ import {
   Vignette,
 } from '@react-three/postprocessing';
 import * as THREE from 'three';
+import { preloadMuseumModels } from '@/lib/gltfLoaderConfig';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
 import type { AABB } from '@/lib/spatialCollision';
 import { getCorridorZoneId } from '@/lib/visibilityCulling';
@@ -29,6 +30,8 @@ import { ConnectorCorridor } from './rooms/ConnectorCorridor';
 import { DynamicGalleryWing } from './rooms/DynamicGalleryWing';
 import { LobbyHub } from './rooms/LobbyHub';
 import { MuseumExterior } from './rooms/MuseumExterior';
+
+preloadMuseumModels();
 
 function disposeSceneResources(scene: THREE.Scene) {
   scene.traverse((object) => {
@@ -88,6 +91,7 @@ export function MuseumCanvas() {
   };
 
   useEffect(() => {
+    preloadMuseumModels();
     return () => {
       cleanupRef.current?.();
       cleanupRef.current = null;

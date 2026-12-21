@@ -1972,4 +1972,348 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
 
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-31: Blender .glb & Local Draco Asset Delivery Integrity', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+
+    const exteriorRes = await page.request.get('/models/museum-exterior.glb');
+    expect(exteriorRes.status()).toBe(200);
+    const exteriorBuf = await exteriorRes.body();
+    expect(exteriorBuf.length).toBeGreaterThan(1024);
+    expect(exteriorBuf.subarray(0, 4).toString('ascii')).toBe('glTF');
+
+    const hubRes = await page.request.get('/models/lobby-hub.glb');
+    expect(hubRes.status()).toBe(200);
+    const hubBuf = await hubRes.body();
+    expect(hubBuf.length).toBeGreaterThan(1024);
+    expect(hubBuf.subarray(0, 4).toString('ascii')).toBe('glTF');
+
+    const combinedGlbBytes = exteriorBuf.length + hubBuf.length;
+    expect(combinedGlbBytes).toBeLessThan(2_600_000);
+
+    const dracoWasmRes = await page.request.get('/draco/draco_decoder.wasm');
+    expect(dracoWasmRes.status()).toBe(200);
+    const dracoWasmBuf = await dracoWasmRes.body();
+    expect(dracoWasmBuf.length).toBeGreaterThan(1024);
+    expect([...dracoWasmBuf.subarray(0, 4)]).toEqual([0x00, 0x61, 0x73, 0x6d]);
+
+    const dracoJsRes = await page.request.get('/draco/draco_decoder.js');
+    expect(dracoJsRes.status()).toBe(200);
+    expect((await dracoJsRes.body()).length).toBeGreaterThan(1024);
+
+    const dracoWrapperRes = await page.request.get(
+      '/draco/draco_wasm_wrapper.js'
+    );
+    expect(dracoWrapperRes.status()).toBe(200);
+    expect((await dracoWrapperRes.body()).length).toBeGreaterThan(1024);
+
+    const errors = attachErrorCollectors(page);
+    const fallbackWarnings: string[] = [];
+    const externalDracoRequests: string[] = [];
+
+    page.on('console', (msg) => {
+      if (
+        msg.type() === 'warning' &&
+        msg.text().includes('[GlbErrorBoundary]')
+      ) {
+        fallbackWarnings.push(msg.text());
+      }
+    });
+
+    page.on('request', (req) => {
+      if (/gstatic\.com\/draco/i.test(req.url())) {
+        externalDracoRequests.push(req.url());
+      }
+    });
+
+    const exteriorLoaded = page.waitForResponse(
+      (res) =>
+        res.url().includes('/models/museum-exterior.glb') &&
+        res.request().method() === 'GET'
+    );
+    const hubLoaded = page.waitForResponse(
+      (res) =>
+        res.url().includes('/models/lobby-hub.glb') &&
+        res.request().method() === 'GET'
+    );
+
+    await page.goto('/', { waitUntil: 'load' });
+    const [extResp, hubResp] = await Promise.all([exteriorLoaded, hubLoaded]);
+    expect(extResp.status()).toBe(200);
+    expect(hubResp.status()).toBe(200);
+
+    await getCanvasBox(page);
+    await page.waitForTimeout(800);
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      externalDracoRequests,
+      `Unexpected external Draco CDN requests: ${externalDracoRequests.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-32: Zero Regression Full 32/32 Experience Audit', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = attachErrorCollectors(page);
+    const fallbackWarnings: string[] = [];
+    const externalDracoRequests: string[] = [];
+
+    page.on('console', (msg) => {
+      if (
+        msg.type() === 'warning' &&
+        msg.text().includes('[GlbErrorBoundary]')
+      ) {
+        fallbackWarnings.push(msg.text());
+      }
+    });
+    page.on('request', (req) => {
+      if (/gstatic\.com\/draco/i.test(req.url())) {
+        externalDracoRequests.push(req.url());
+      }
+    });
+
+    // 1. Strict private protection on wishlist endpoints
+    const getWishlist = await page.request.get('/api/wishlist');
+    expect(getWishlist.status()).toBe(401);
+    const postWishlist = await page.request.post('/api/wishlist', {
+      data: { title: 'Unauthorized audit probe' },
+    });
+    expect(postWishlist.status()).toBe(401);
+    const patchWishlist = await page.request.patch(
+      '/api/wishlist/nonexistent',
+      { data: { status: 'unlocked' } }
+    );
+    expect(patchWishlist.status()).toBe(401);
+    const deleteWishlist = await page.request.delete(
+      '/api/wishlist/nonexistent'
+    );
+    expect(deleteWishlist.status()).toBe(401);
+
+    // 2. Load / and wait for both local Blender .glb assets
+    const exteriorLoaded = page.waitForResponse(
+      (res) =>
+        res.url().includes('/models/museum-exterior.glb') &&
+        res.request().method() === 'GET'
+    );
+    const hubLoaded = page.waitForResponse(
+      (res) =>
+        res.url().includes('/models/lobby-hub.glb') &&
+        res.request().method() === 'GET'
+    );
+
+    await page.goto('/', { waitUntil: 'load' });
+    const [extResp, hubResp] = await Promise.all([exteriorLoaded, hubLoaded]);
+    expect(extResp.status()).toBe(200);
+    expect(hubResp.status()).toBe(200);
+
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (
+        window as unknown as { __lostCount32?: number }
+      ).__lostCount32 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (
+          window as unknown as { __lostCount32?: number }
+        ).__lostCount32 =
+          ((window as unknown as { __lostCount32?: number }).__lostCount32 ??
+            0) + 1;
+      });
+    });
+
+    // 3. Exterior .glb -> Hub .glb with collision guard
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    // 4. Directory Map -> Wing A with instant 0ms pre-render
+    await hoverAndClickCanvasPoint(page, WING_A_ROW_CANDIDATES);
+
+    let preRenderZones: string[] = [];
+    await expect
+      .poll(
+        async () => {
+          const navMode = (await hud.getAttribute('data-nav-mode')) ?? '';
+          if (
+            preRenderZones.length === 0 &&
+            (navMode === 'transitioning' || navMode === 'room')
+          ) {
+            preRenderZones = (
+              (await hud.getAttribute('data-visible-zones')) ?? ''
+            )
+              .split(',')
+              .filter(Boolean);
+          }
+          return navMode;
+        },
+        { timeout: 15_000, intervals: [25] }
+      )
+      .toMatch(/^(transitioning|room)$/);
+    expect(preRenderZones).toContain('wing-a-sample');
+
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('room');
+
+    // 5. Frontal center view & collision guard inside Wing A
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    let sawAligned = false;
+    for (let step = 0; step < 24; step++) {
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+      if ((await hud.getAttribute('data-exhibit-aligned')) === 'true') {
+        sawAligned = true;
+        break;
+      }
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(240);
+    }
+    expect(sawAligned).toBe(true);
+
+    // 6. Culling 1.5s hysteresis verification
+    await page.waitForTimeout(2200);
+    const culledZones = (
+      (await hud.getAttribute('data-visible-zones')) ?? ''
+    )
+      .split(',')
+      .filter(Boolean);
+    expect(culledZones).toContain('wing-a-sample');
+    expect(culledZones).not.toContain('exterior');
+    expect(culledZones).not.toContain('wing-b-sample');
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount32?: number }).__lostCount32 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    // 7. /curator route sanity
+    await page.goto('/curator', { waitUntil: 'load' });
+    await expect(
+      page.getByRole('heading', { name: 'CURATOR ACCESS' })
+    ).toBeVisible();
+    const curatorFits = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    );
+    expect(curatorFits).toBe(true);
+
+    // 8. Platform-aware Android/iOS fullscreen & touch scroll
+    const androidContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    try {
+      const androidPage = await androidContext.newPage();
+      const androidErrors = attachErrorCollectors(androidPage);
+
+      await androidPage.goto('/', { waitUntil: 'load' });
+      await getCanvasBox(androidPage);
+      await expect(
+        androidPage.locator('[data-landscape-guard]')
+      ).toHaveAttribute('data-landscape-guard', 'hidden');
+      await expect(
+        androidPage.getByRole('button', { name: /layar penuh/i })
+      ).toBeVisible();
+      const fitsAndroid = await androidPage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsAndroid).toBe(true);
+      assertNoRuntimeErrors(androidErrors);
+    } finally {
+      await androidContext.close();
+    }
+
+    const iosContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+    });
+    try {
+      const iosPage = await iosContext.newPage();
+      const iosErrors = attachErrorCollectors(iosPage);
+
+      await iosPage.goto('/', { waitUntil: 'load' });
+      await getCanvasBox(iosPage);
+      const guard = iosPage.locator('[data-landscape-guard]');
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'hidden');
+
+      await iosPage.getByRole('button', { name: /layar penuh/i }).click();
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'visible');
+      await expect(
+        iosPage.getByText('ROTATE DEVICE TO LANDSCAPE', { exact: true })
+      ).toBeVisible();
+
+      await iosPage.setViewportSize({ width: 844, height: 390 });
+      await expect(guard).toHaveAttribute('data-landscape-guard', 'hidden');
+
+      const iosBox = await getCanvasBox(iosPage);
+      const iosHud = getHud(iosPage);
+      const initialProgress = Number(
+        await iosHud.getAttribute('data-exterior-progress')
+      );
+
+      const cdp = await iosContext.newCDPSession(iosPage);
+      const centerX = Math.round(iosBox.x + iosBox.width * 0.5);
+      const startY = Math.round(iosBox.y + iosBox.height * 0.8);
+      const endY = Math.round(iosBox.y + iosBox.height * 0.14);
+
+      for (let swipe = 0; swipe < 3; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: centerX, y: startY }],
+        });
+        for (let s = 1; s <= 12; s++) {
+          const y = Math.round(startY + ((endY - startY) * s) / 12);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: centerX, y }],
+          });
+          await iosPage.waitForTimeout(18);
+        }
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await iosPage.waitForTimeout(220);
+      }
+      await iosPage.waitForTimeout(550);
+
+      const afterProgress = Number(
+        await iosHud.getAttribute('data-exterior-progress')
+      );
+      expect(afterProgress).toBeGreaterThan(initialProgress + 0.03);
+      const fitsIosLandscape = await iosPage.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      );
+      expect(fitsIosLandscape).toBe(true);
+      assertNoRuntimeErrors(iosErrors);
+    } finally {
+      await iosContext.close();
+    }
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      externalDracoRequests,
+      `Unexpected external Draco CDN requests: ${externalDracoRequests.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
 });

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export const CAMERA_RADIUS = 0.72;
+export const PLAYER_EYE_HEIGHT = 1.72;
 
 export interface AABB {
   id: string;
@@ -10,6 +11,7 @@ export interface AABB {
   maxY: number;
   minZ: number;
   maxZ: number;
+  blockStandingBody?: boolean;
 }
 
 export interface WalkableVolume {
@@ -90,6 +92,60 @@ function resolveObstacleMTV(
 
     for (let i = 0; i < obstacles.length; i++) {
       const obs = obstacles[i];
+
+      if (obs.blockStandingBody) {
+        const footY = pos.y - PLAYER_EYE_HEIGHT;
+        if (pos.y < obs.minY || footY > obs.maxY) {
+          continue;
+        }
+
+        const clampedX = Math.min(Math.max(pos.x, obs.minX), obs.maxX);
+        const clampedZ = Math.min(Math.max(pos.z, obs.minZ), obs.maxZ);
+        const dx = pos.x - clampedX;
+        const dz = pos.z - clampedZ;
+        const distSqXZ = dx * dx + dz * dz;
+
+        if (distSqXZ >= radiusSq) {
+          continue;
+        }
+
+        if (distSqXZ > INSIDE_EPSILON_SQ) {
+          const dist = Math.sqrt(distSqXZ);
+          const scale = (radius - dist) / dist;
+          pos.x += dx * scale;
+          pos.z += dz * scale;
+        } else {
+          const penMinX = pos.x - obs.minX + radius;
+          const penMaxX = obs.maxX - pos.x + radius;
+          const penMinZ = pos.z - obs.minZ + radius;
+          const penMaxZ = obs.maxZ - pos.z + radius;
+
+          let bestPen = penMinX;
+          let bestAxis = 0;
+
+          if (penMaxX < bestPen) {
+            bestPen = penMaxX;
+            bestAxis = 1;
+          }
+          if (penMinZ < bestPen) {
+            bestPen = penMinZ;
+            bestAxis = 2;
+          }
+          if (penMaxZ < bestPen) {
+            bestAxis = 3;
+          }
+
+          if (bestAxis === 0) pos.x = obs.minX - radius;
+          else if (bestAxis === 1) pos.x = obs.maxX + radius;
+          else if (bestAxis === 2) pos.z = obs.minZ - radius;
+          else pos.z = obs.maxZ + radius;
+        }
+
+        movedInPass = true;
+        movedAny = true;
+        continue;
+      }
+
       aabbToBox3(obs, _obstacleBox);
       _obstacleBox.clampPoint(pos, _closestPoint);
 

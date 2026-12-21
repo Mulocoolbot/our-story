@@ -1,14 +1,28 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { Text, useTexture } from '@react-three/drei';
+import { Suspense, useEffect, useMemo } from 'react';
+import { Text, useGLTF, useTexture } from '@react-three/drei';
+import * as THREE from 'three';
+import {
+  GlbErrorBoundary,
+  disposeClonedGlbScene,
+  prepareClonedGlbScene,
+} from '@/components/canvas/GlbModelBoundary';
+import { useZoneActive } from '@/components/canvas/VisibilityZone';
+import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
+import {
+  DRACO_DECODER_PATH,
+  MUSEUM_EXTERIOR_GLB,
+  configureGltfDecoder,
+} from '@/lib/gltfLoaderConfig';
 import {
   MUSEUM_CC0_TEXTURE_PATHS,
+  MUSEUM_PALETTE,
   createMuseumMaterialSet,
 } from '@/lib/museumMaterials';
 import { ComputedExteriorLayout, MUSEUM_LAYOUT } from '@/lib/roomLayout';
-import { useZoneActive } from '@/components/canvas/VisibilityZone';
-import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
+
+configureGltfDecoder();
 
 export interface MuseumExteriorProps {
   exterior?: ComputedExteriorLayout;
@@ -29,10 +43,24 @@ const ENTRANCE_STEPS = [
   { y: -0.06, zOffset: 0.65, width: 8.4, depth: 1.3 },
 ] as const;
 
-export function MuseumExterior({ exterior }: MuseumExteriorProps) {
-  const isZoneActive = useZoneActive();
-  const resolved = exterior ?? MUSEUM_LAYOUT.exterior;
+function ExteriorGlbModel() {
+  const { scene } = useGLTF(MUSEUM_EXTERIOR_GLB, DRACO_DECODER_PATH);
+  const clonedScene = useMemo(() => prepareClonedGlbScene(scene), [scene]);
 
+  useEffect(() => {
+    return () => {
+      disposeClonedGlbScene(clonedScene);
+    };
+  }, [clonedScene]);
+
+  return <primitive object={clonedScene} />;
+}
+
+function ProceduralExteriorFallback({
+  resolved,
+}: {
+  resolved: ComputedExteriorLayout;
+}) {
   const floorMaps = useTexture({
     map: MUSEUM_CC0_TEXTURE_PATHS.floor.map,
     normalMap: MUSEUM_CC0_TEXTURE_PATHS.floor.normalMap,
@@ -76,8 +104,7 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
   const upperFriezeHeight = FACADE_HEIGHT - PORTAL_HEIGHT;
 
   return (
-    <group name="museum-exterior">
-      {/* Dark Stone Forecourt Plaza Floor */}
+    <group name="museum-exterior-procedural-fallback">
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, -0.36, resolved.zCenter + 1]}
@@ -87,7 +114,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         <planeGeometry args={[resolved.width, resolved.length + 2]} />
       </mesh>
 
-      {/* Twin Brushed Brass Plaza Walkway Inlays */}
       {([-2.4, 2.4] as const).map((x) => (
         <mesh
           key={`plaza-inlay-${x}`}
@@ -98,7 +124,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         </mesh>
       ))}
 
-      {/* Perimeter Low Stone Curb Walls */}
       {([-12.5, 12.5] as const).map((x) => (
         <group
           key={`plaza-curb-${x}`}
@@ -117,7 +142,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         </group>
       ))}
 
-      {/* 3 Wide Entrance Steps Ascending to Lobby Hub Threshold */}
       {ENTRANCE_STEPS.map((step, idx) => (
         <group
           key={`entrance-step-${idx}`}
@@ -139,9 +163,7 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         </group>
       ))}
 
-      {/* Layered Monumental Facade Wall with Open Grand Portal */}
       <group position={[0, 0, facadeZ]}>
-        {/* Left & Right Facade Wings */}
         {([-1, 1] as const).map((sign) => (
           <group
             key={`facade-wing-${sign}`}
@@ -157,7 +179,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
                 args={[sideWingWidth, FACADE_HEIGHT, FACADE_THICKNESS]}
               />
             </mesh>
-            {/* Inset Architectural Relief Bay */}
             <mesh
               position={[sign * 0.4, 2.75, FACADE_THICKNESS / 2 - 0.04]}
               receiveShadow
@@ -165,7 +186,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
             >
               <boxGeometry args={[sideWingWidth - 2.2, 4.2, 0.12]} />
             </mesh>
-            {/* Horizontal Brass Reveal Lines */}
             <mesh
               position={[0, 4.2, FACADE_THICKNESS / 2 + 0.01]}
               material={materials.mutedBrass}
@@ -181,7 +201,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
           </group>
         ))}
 
-        {/* Upper Entablature Frieze above Grand Portal */}
         <mesh
           position={[0, PORTAL_HEIGHT + upperFriezeHeight / 2, 0]}
           castShadow
@@ -193,13 +212,14 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
           />
         </mesh>
 
-        {/* Top Cornice Coping */}
         <mesh
           position={[0, FACADE_HEIGHT + 0.12, 0.06]}
           castShadow
           material={materials.architecturalTrim}
         >
-          <boxGeometry args={[FACADE_WIDTH + 0.5, 0.24, FACADE_THICKNESS + 0.24]} />
+          <boxGeometry
+            args={[FACADE_WIDTH + 0.5, 0.24, FACADE_THICKNESS + 0.24]}
+          />
         </mesh>
         <mesh
           position={[0, FACADE_HEIGHT + 0.01, FACADE_THICKNESS / 2 + 0.19]}
@@ -208,7 +228,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
           <boxGeometry args={[FACADE_WIDTH + 0.52, 0.022, 0.02]} />
         </mesh>
 
-        {/* Brushed Muted Brass Portal Jambs & Lintel */}
         <mesh
           position={[-PORTAL_WIDTH / 2 + 0.02, PORTAL_HEIGHT / 2, 0]}
           material={materials.mutedBrass}
@@ -230,39 +249,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
           />
         </mesh>
 
-        {/* Diegetic Architectural Typography Carved Above Gate */}
-        <Text
-          raycast={NOOP_RAYCAST}
-          font="/fonts/instrument-serif-latin-400.woff"
-          position={[0, 5.56, FACADE_THICKNESS / 2 + 0.03]}
-          fontSize={0.78}
-          color="#F4F2EE"
-          anchorX="center"
-          anchorY="middle"
-          letterSpacing={0.12}
-        >
-          OUR STORY
-        </Text>
-        <mesh
-          position={[0, 5.02, FACADE_THICKNESS / 2 + 0.02]}
-          material={materials.mutedBrass}
-        >
-          <boxGeometry args={[3.4, 0.016, 0.015]} />
-        </mesh>
-        <Text
-          raycast={NOOP_RAYCAST}
-          font="/fonts/jetbrains-mono-latin-400.woff"
-          position={[0, 4.74, FACADE_THICKNESS / 2 + 0.03]}
-          fontSize={0.125}
-          color="#A68A64"
-          anchorX="center"
-          anchorY="middle"
-          letterSpacing={0.28}
-        >
-          ARCHITECTURAL MEMORY ARCHIVE
-        </Text>
-
-        {/* 4 Tall Vertical Pillars + Warm Uplight Fixtures */}
         {PILLAR_X_POSITIONS.map((px, idx) => (
           <group key={`facade-pillar-${idx}`} position={[px, 0, 0.68]}>
             <mesh
@@ -294,8 +280,6 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
             >
               <boxGeometry args={[0.8, 0.26, 0.8]} />
             </mesh>
-
-            {/* Architectural Base Uplight Fixture & Emissive Strip */}
             <group position={[0, 0.04, 0.4]}>
               <mesh material={materials.architecturalTrim}>
                 <boxGeometry args={[0.42, 0.07, 0.16]} />
@@ -304,21 +288,9 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
                 <boxGeometry args={[0.34, 0.015, 0.09]} />
               </mesh>
             </group>
-
-            <VolumetricLightShaft
-              variant="spotlight"
-              position={[0, 1.85, 0.4]}
-              rotation={[Math.PI, 0, 0]}
-              topRadius={0.52}
-              bottomRadius={0.14}
-              height={3.5}
-              opacity={0.075}
-              color="#F0D4A4"
-            />
           </group>
         ))}
 
-        {/* Flat Cantilevered Canopy Framed in Brushed Muted Brass */}
         <group position={[0, 6.72, 1.2]}>
           <mesh
             castShadow
@@ -340,8 +312,88 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
             <boxGeometry args={[14.4, 0.018, 0.08]} />
           </mesh>
         </group>
+      </group>
+    </group>
+  );
+}
 
-        {/* Soft Canopy Accent PointLight illuminating Facade & Steps */}
+export function MuseumExterior({ exterior }: MuseumExteriorProps) {
+  const isZoneActive = useZoneActive();
+  const resolved = exterior ?? MUSEUM_LAYOUT.exterior;
+  const facadeZ = resolved.facadeZ;
+
+  const dividerMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: MUSEUM_PALETTE.mutedBrass,
+        roughness: 0.34,
+        metalness: 0.78,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      dividerMaterial.dispose();
+    };
+  }, [dividerMaterial]);
+
+  const fallback = <ProceduralExteriorFallback resolved={resolved} />;
+
+  return (
+    <group name="museum-exterior" visible={isZoneActive}>
+      <GlbErrorBoundary fallback={fallback}>
+        <Suspense fallback={fallback}>
+          <ExteriorGlbModel />
+        </Suspense>
+      </GlbErrorBoundary>
+
+      <group position={[0, 0, facadeZ]}>
+        <Text
+          raycast={NOOP_RAYCAST}
+          font="/fonts/instrument-serif-latin-400.woff"
+          position={[0, 5.56, FACADE_THICKNESS / 2 + 0.03]}
+          fontSize={0.78}
+          color="#F4F2EE"
+          anchorX="center"
+          anchorY="middle"
+          letterSpacing={0.12}
+        >
+          OUR STORY
+        </Text>
+        <mesh
+          position={[0, 5.02, FACADE_THICKNESS / 2 + 0.02]}
+          material={dividerMaterial}
+        >
+          <boxGeometry args={[3.4, 0.016, 0.015]} />
+        </mesh>
+        <Text
+          raycast={NOOP_RAYCAST}
+          font="/fonts/jetbrains-mono-latin-400.woff"
+          position={[0, 4.74, FACADE_THICKNESS / 2 + 0.03]}
+          fontSize={0.125}
+          color="#A68A64"
+          anchorX="center"
+          anchorY="middle"
+          letterSpacing={0.28}
+        >
+          ARCHITECTURAL MEMORY ARCHIVE
+        </Text>
+
+        {PILLAR_X_POSITIONS.map((px, idx) => (
+          <VolumetricLightShaft
+            key={`facade-uplight-shaft-${idx}`}
+            variant="spotlight"
+            position={[px, 1.85, 1.08]}
+            rotation={[Math.PI, 0, 0]}
+            topRadius={0.52}
+            bottomRadius={0.14}
+            height={3.5}
+            opacity={0.075}
+            color="#F0D4A4"
+          />
+        ))}
+
         <pointLight
           position={[0, 5.2, 1.8]}
           intensity={isZoneActive ? 2.8 : 0}

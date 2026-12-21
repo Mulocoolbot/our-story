@@ -19,6 +19,7 @@ export interface MuseumDirectoryMapProps {
   rotationY?: number;
   rooms?: readonly RoomConfig[];
   materials?: MuseumMaterialSet;
+  hidePedestal?: boolean;
 }
 
 const NOOP_RAYCAST = () => null;
@@ -36,6 +37,7 @@ export function MuseumDirectoryMap({
   rotationY,
   rooms: propRooms,
   materials: externalMaterials,
+  hidePedestal = false,
 }: MuseumDirectoryMapProps) {
   const isZoneActive = useZoneActive();
   const storeRooms = useMuseumStore((state) => state.rooms);
@@ -159,26 +161,29 @@ export function MuseumDirectoryMap({
       position={resolvedPosition}
       rotation={[0, resolvedRotationY, 0]}
     >
-      {/* Dark Charcoal Pedestal */}
-      <mesh
-        position={[0, 0.07, 0]}
-        castShadow
-        receiveShadow
-        material={materials.architecturalTrim}
-      >
-        <boxGeometry args={[2.46, 0.14, 0.72]} />
-      </mesh>
-      <mesh
-        position={[0, 0.41, 0]}
-        castShadow
-        receiveShadow
-        material={materials.recessWallPlaster}
-      >
-        <boxGeometry args={[2.18, 0.54, 0.42]} />
-      </mesh>
-      <mesh position={[0, 0.68, 0]} material={materials.mutedBrass}>
-        <boxGeometry args={[2.24, 0.03, 0.46]} />
-      </mesh>
+      {!hidePedestal && (
+        <>
+          <mesh
+            position={[0, 0.07, 0]}
+            castShadow
+            receiveShadow
+            material={materials.architecturalTrim}
+          >
+            <boxGeometry args={[2.46, 0.14, 0.72]} />
+          </mesh>
+          <mesh
+            position={[0, 0.41, 0]}
+            castShadow
+            receiveShadow
+            material={materials.recessWallPlaster}
+          >
+            <boxGeometry args={[2.18, 0.54, 0.42]} />
+          </mesh>
+          <mesh position={[0, 0.68, 0]} material={materials.mutedBrass}>
+            <boxGeometry args={[2.24, 0.03, 0.46]} />
+          </mesh>
+        </>
+      )}
 
       {/* Outer Brushed Muted Brass Frame */}
       <mesh
