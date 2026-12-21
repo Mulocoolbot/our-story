@@ -2,6 +2,8 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   applyPhotorealisticPbrToMaterial,
+  resolveEffectiveAnisotropy,
+  resolveMinFilter,
   type PbrMaterialPreset,
 } from '@/lib/pbrTextureRegistry';
 
@@ -45,6 +47,24 @@ function isEmissiveMaterial(material: THREE.Material): boolean {
   return material.name === 'mat_cove_emissive';
 }
 
+function sharpenMaterialTextures(material: THREE.MeshStandardMaterial): void {
+  const effectiveAniso = resolveEffectiveAnisotropy(8);
+  const effectiveMinFilter = resolveMinFilter();
+  const maps = [
+    material.map,
+    material.normalMap,
+    material.roughnessMap,
+    material.aoMap,
+  ];
+  for (const tex of maps) {
+    if (!tex) continue;
+    tex.anisotropy = effectiveAniso;
+    tex.minFilter = effectiveMinFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+  }
+}
+
 function applyPbrToGlbMaterial(material: THREE.Material): void {
   if (!(material instanceof THREE.MeshStandardMaterial)) {
     return;
@@ -58,20 +78,25 @@ function applyPbrToGlbMaterial(material: THREE.Material): void {
 
   const preset = GLB_MATERIAL_PRESETS[material.name];
   if (!preset) {
+    sharpenMaterialTextures(material);
     return;
   }
 
   if (preset === 'brass') {
     applyPhotorealisticPbrToMaterial(material, 'brass', {
+      anisotropy: 8,
       envMapIntensity: 1.45,
       aoMapIntensity: 0.85,
     });
+    sharpenMaterialTextures(material);
     return;
   }
 
   applyPhotorealisticPbrToMaterial(material, preset, {
+    anisotropy: 8,
     aoMapIntensity: 0.85,
   });
+  sharpenMaterialTextures(material);
 }
 
 export interface PrepareGlbOptions {

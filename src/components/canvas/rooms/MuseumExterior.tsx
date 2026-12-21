@@ -87,7 +87,7 @@ function ProceduralExteriorFallback({
         mode: 'cc0-textures',
         floorRepeat: [6, 4],
         wallRepeat: [4, 2],
-        anisotropy: 4,
+        anisotropy: 8,
         textures: {
           floorMap: floorMaps.map,
           floorNormalMap: floorMaps.normalMap,
@@ -377,6 +377,7 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
       <group position={[0, 0, facadeZ]}>
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/instrument-serif-latin-400.woff"
           position={[0, 5.56, FACADE_THICKNESS / 2 + 0.03]}
           fontSize={0.78}
@@ -395,6 +396,7 @@ export function MuseumExterior({ exterior }: MuseumExteriorProps) {
         </mesh>
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/jetbrains-mono-latin-400.woff"
           position={[0, 4.74, FACADE_THICKNESS / 2 + 0.03]}
           fontSize={0.125}

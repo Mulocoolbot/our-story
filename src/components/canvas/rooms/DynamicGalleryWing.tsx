@@ -196,6 +196,7 @@ function EndOfWingWall({
 
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/jetbrains-mono-latin-400.woff"
           position={[0, 0, 0.028]}
           fontSize={0.088}
@@ -261,7 +262,7 @@ export function DynamicGalleryWing({
         mode: 'cc0-textures',
         floorRepeat: [floorRepeatX, floorRepeatZ],
         wallRepeat: [wallRepeatX, wallRepeatY],
-        anisotropy: 4,
+        anisotropy: 8,
         textures: {
           floorMap: floorMaps.map,
           floorNormalMap: floorMaps.normalMap,
@@ -479,6 +480,7 @@ export function DynamicGalleryWing({
           </mesh>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, 0.23, 0.026]}
             fontSize={0.056}
@@ -491,6 +493,7 @@ export function DynamicGalleryWing({
           </Text>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, 0.01, 0.026]}
             fontSize={0.105}
@@ -505,6 +508,7 @@ export function DynamicGalleryWing({
           </Text>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, -0.24, 0.026]}
             fontSize={0.048}

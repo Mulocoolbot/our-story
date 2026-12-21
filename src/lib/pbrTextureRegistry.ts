@@ -85,10 +85,11 @@ const PRESET_DEFAULTS: Record<PbrMaterialPreset, PresetDefaults> = {
   },
 };
 
-const DEFAULT_ANISOTROPY = 4;
+const DEFAULT_ANISOTROPY = 8;
 
 let sharedLoader: THREE.TextureLoader | null = null;
 let cachedIsSoftwareRenderer: boolean | null = null;
+let cachedMaxAnisotropy: number | null = null;
 const textureCache = new Map<string, THREE.Texture>();
 
 export function isSoftwareWebGLRenderer(): boolean {
@@ -121,23 +122,72 @@ export function isSoftwareWebGLRenderer(): boolean {
   return cachedIsSoftwareRenderer;
 }
 
+export function getMaxSupportedAnisotropy(): number {
+  if (cachedMaxAnisotropy !== null) {
+    return cachedMaxAnisotropy;
+  }
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return DEFAULT_ANISOTROPY;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (!gl) {
+      cachedMaxAnisotropy = DEFAULT_ANISOTROPY;
+      return cachedMaxAnisotropy;
+    }
+    const ext =
+      gl.getExtension('EXT_texture_filter_anisotropic') ??
+      gl.getExtension('MOZ_EXT_texture_filter_anisotropic') ??
+      gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+    const maxVal = ext
+      ? Number(gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT) ?? 1)
+      : 1;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    cachedMaxAnisotropy = Math.max(1, Number.isFinite(maxVal) ? maxVal : 1);
+  } catch {
+    cachedMaxAnisotropy = DEFAULT_ANISOTROPY;
+  }
+  return cachedMaxAnisotropy;
+}
+
+export function registerRendererAnisotropy(gl: THREE.WebGLRenderer): void {
+  const maxVal = gl.capabilities.getMaxAnisotropy();
+  cachedMaxAnisotropy = Math.max(
+    1,
+    Number.isFinite(maxVal) ? maxVal : DEFAULT_ANISOTROPY
+  );
+  const effectiveAniso = resolveEffectiveAnisotropy(DEFAULT_ANISOTROPY);
+  const effectiveMinFilter = resolveMinFilter();
+  for (const texture of textureCache.values()) {
+    texture.anisotropy = effectiveAniso;
+    texture.minFilter = effectiveMinFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+  }
+}
+
 export function resolveEffectiveAnisotropy(
   requested: number,
-  isRoughness = false
+  _isRoughness = false
 ): number {
-  if (isRoughness || isSoftwareWebGLRenderer()) {
+  if (isSoftwareWebGLRenderer()) {
     return 1;
   }
-  return Math.max(1, requested);
+  const maxSupported = getMaxSupportedAnisotropy();
+  const safeRequested = _isRoughness ? Math.min(8, requested) : requested;
+  return Math.max(1, Math.min(8, safeRequested, maxSupported));
 }
 
 export function resolveMinFilter(
-  isRoughness = false
+  _isRoughness = false
 ): THREE.MinificationTextureFilter {
-  if (isRoughness || isSoftwareWebGLRenderer()) {
+  if (isSoftwareWebGLRenderer()) {
     return THREE.LinearMipmapNearestFilter;
   }
-  return THREE.LinearMipmapLinearFilter;
+  return _isRoughness
+    ? THREE.LinearMipmapLinearFilter
+    : THREE.LinearMipmapLinearFilter;
 }
 
 function getTextureLoader(): THREE.TextureLoader | null {

@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
+import { resolveEffectiveAnisotropy } from '@/lib/pbrTextureRegistry';
 import {
   ComputedExhibit,
   EXHIBIT_CENTER_Y,
@@ -125,7 +126,7 @@ export function ExhibitFrame({
     if (!img) return null;
     const tex = new THREE.Texture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = resolveEffectiveAnisotropy(8);
     applyCoverUV(
       tex,
       img.naturalWidth || img.width || 1,
@@ -164,7 +165,7 @@ export function ExhibitFrame({
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
+        tex.anisotropy = resolveEffectiveAnisotropy(8);
         const img = tex.image as HTMLImageElement | undefined;
         if (img) {
           loadedImageElementCache.set(imageSrc, img);
@@ -439,6 +440,7 @@ export function ExhibitFrame({
 
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, exhibit.mediaType === 'video' ? 0.04 : 0.14, 0.005]}
             fontSize={0.056}
@@ -452,6 +454,7 @@ export function ExhibitFrame({
 
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, -0.09, 0.005]}
             fontSize={0.07}
@@ -467,6 +470,7 @@ export function ExhibitFrame({
 
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, -0.28, 0.005]}
             fontSize={0.04}

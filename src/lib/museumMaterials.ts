@@ -215,7 +215,7 @@ export function createMuseumMaterialSet(
   const mode: MaterialSourceMode = options.mode ?? 'cc0-textures';
   const floorRepeat: [number, number] = options.floorRepeat ?? [3, 3];
   const wallRepeat: [number, number] = options.wallRepeat ?? [2, 1];
-  const anisotropy = options.anisotropy ?? 4;
+  const anisotropy = options.anisotropy ?? 8;
   const overrides = options.textures;
   const ownedTextures: THREE.Texture[] = [];
 

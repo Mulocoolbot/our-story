@@ -454,6 +454,7 @@ function HubWingPortal({
         <>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, 1.92, 0.25]}
             fontSize={0.075}
@@ -468,6 +469,7 @@ function HubWingPortal({
           </Text>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, 1.56, 0.25]}
             fontSize={0.056}
@@ -494,6 +496,7 @@ function HubWingPortal({
         </mesh>
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/jetbrains-mono-latin-400.woff"
           position={[0, 0.075, 0.026]}
           fontSize={0.068}
@@ -506,6 +509,7 @@ function HubWingPortal({
         </Text>
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/jetbrains-mono-latin-400.woff"
           position={[0, -0.075, 0.026]}
           fontSize={0.058}
@@ -544,7 +548,7 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
         mode: 'cc0-textures',
         floorRepeat: [4, 4],
         wallRepeat: [3, 1],
-        anisotropy: 4,
+        anisotropy: 8,
       }),
     []
   );
@@ -907,6 +911,7 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
           </mesh>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, 0.05, 0.026]}
             fontSize={0.062}
@@ -919,6 +924,7 @@ export function LobbyHub({ hub, wings, rooms }: LobbyHubProps) {
           </Text>
           <Text
             raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
             font="/fonts/jetbrains-mono-latin-400.woff"
             position={[0, -0.075, 0.026]}
             fontSize={0.048}

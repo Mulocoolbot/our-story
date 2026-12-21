@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { AdaptiveDpr, Environment, Lightformer } from '@react-three/drei';
+import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import type { WishlistItem } from '@/data/wishlist.config';
 import {
@@ -754,8 +754,6 @@ function BookStageContent({
 
   return (
     <>
-      {!isSoftwareRenderer && <AdaptiveDpr pixelated />}
-
       <ambientLight color="#F5E9D6" intensity={0.65} />
       <directionalLight
         color="#FFF3DF"
@@ -1053,7 +1051,7 @@ export function Book3DScene(props: Book3DSceneProps) {
       <Canvas
         className="h-full w-full touch-none"
         shadows={isSoftwareRenderer ? false : 'percentage'}
-        dpr={isSoftwareRenderer ? 0.6 : [1, 1.5]}
+        dpr={isSoftwareRenderer ? 0.6 : [1.5, 2]}
         camera={{
           fov: 36,
           near: 0.1,

@@ -49,7 +49,7 @@ export function ConnectorCorridor({ corridor }: ConnectorCorridorProps) {
         mode: 'cc0-textures',
         floorRepeat: [repeatX, repeatZ],
         wallRepeat: [repeatZ, wallRepeatY],
-        anisotropy: 4,
+        anisotropy: 8,
         textures: {
           floorMap: floorMaps.map,
           floorNormalMap: floorMaps.normalMap,

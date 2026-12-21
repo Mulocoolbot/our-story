@@ -231,6 +231,7 @@ export function MuseumDirectoryMap({
       {/* Diegetic Header */}
       <Text
         raycast={NOOP_RAYCAST}
+        sdfGlyphSize={64}
         font="/fonts/jetbrains-mono-latin-400.woff"
         position={[0, 2.49, 0.032]}
         fontSize={0.072}
@@ -262,6 +263,7 @@ export function MuseumDirectoryMap({
         </mesh>
         <Text
           raycast={NOOP_RAYCAST}
+          sdfGlyphSize={64}
           font="/fonts/jetbrains-mono-latin-400.woff"
           position={[0, 2.08, 0.032]}
           fontSize={0.036}
@@ -317,6 +319,7 @@ export function MuseumDirectoryMap({
               </mesh>
               <Text
                 raycast={NOOP_RAYCAST}
+                sdfGlyphSize={64}
                 font="/fonts/jetbrains-mono-latin-400.woff"
                 position={[nodeX, nodeY + 0.055, 0.032]}
                 fontSize={0.032}
@@ -404,6 +407,7 @@ export function MuseumDirectoryMap({
             {/* Left Column: Wing Code & Room Title */}
             <Text
               raycast={NOOP_RAYCAST}
+              sdfGlyphSize={64}
               font="/fonts/jetbrains-mono-latin-400.woff"
               position={[-1.08, showLocationCaption ? 0.085 : 0.055, 0.032]}
               fontSize={0.044}
@@ -416,6 +420,7 @@ export function MuseumDirectoryMap({
             </Text>
             <Text
               raycast={NOOP_RAYCAST}
+              sdfGlyphSize={64}
               font="/fonts/jetbrains-mono-latin-400.woff"
               position={[-1.08, showLocationCaption ? -0.012 : -0.045, 0.032]}
               fontSize={0.062}
@@ -430,6 +435,7 @@ export function MuseumDirectoryMap({
             {showLocationCaption && (
               <Text
                 raycast={NOOP_RAYCAST}
+                sdfGlyphSize={64}
                 font="/fonts/jetbrains-mono-latin-400.woff"
                 position={[-1.08, -0.095, 0.032]}
                 fontSize={0.036}
@@ -446,6 +452,7 @@ export function MuseumDirectoryMap({
             {/* Right Column: Exhibit Count & Geometric Indicator */}
             <Text
               raycast={NOOP_RAYCAST}
+              sdfGlyphSize={64}
               font="/fonts/jetbrains-mono-latin-400.woff"
               position={[1.04, 0, 0.032]}
               fontSize={0.046}
@@ -475,6 +482,7 @@ export function MuseumDirectoryMap({
       </mesh>
       <Text
         raycast={NOOP_RAYCAST}
+        sdfGlyphSize={64}
         font="/fonts/jetbrains-mono-latin-400.woff"
         position={[0, 0.8, 0.032]}
         fontSize={0.056}

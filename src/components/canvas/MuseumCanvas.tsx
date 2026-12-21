@@ -9,8 +9,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
-import { AdaptiveDpr, PerformanceMonitor, Preload } from '@react-three/drei';
+import { Canvas } from '@react-three/fiber';
+import { Preload } from '@react-three/drei';
 import {
   Bloom,
   EffectComposer,
@@ -18,8 +18,12 @@ import {
   Vignette,
 } from '@react-three/postprocessing';
 import * as THREE from 'three';
+import { isMobileTouchDevice } from '@/lib/devicePlatform';
 import { preloadMuseumModels } from '@/lib/gltfLoaderConfig';
-import { isSoftwareWebGLRenderer } from '@/lib/pbrTextureRegistry';
+import {
+  isSoftwareWebGLRenderer,
+  registerRendererAnisotropy,
+} from '@/lib/pbrTextureRegistry';
 import { MUSEUM_LAYOUT } from '@/lib/roomLayout';
 import type { AABB } from '@/lib/spatialCollision';
 import { getCorridorZoneId } from '@/lib/visibilityCulling';
@@ -54,30 +58,12 @@ function disposeSceneResources(scene: THREE.Scene) {
   });
 }
 
-function AdaptivePerformanceDriver() {
-  const { setDpr, viewport } = useThree();
-  const baseDpr = Math.min(1.5, Math.max(1, viewport.initialDpr));
-  const loweredDpr = Math.max(0.6, Math.round(baseDpr * 0.65 * 100) / 100);
-  const fallbackDpr = 0.6;
-
-  return (
-    <PerformanceMonitor
-      ms={300}
-      iterations={4}
-      bounds={() => [20, 48]}
-      flipflops={2}
-      onDecline={() => setDpr(loweredDpr)}
-      onIncline={() => setDpr(baseDpr)}
-      onFallback={() => setDpr(fallbackDpr)}
-    />
-  );
-}
-
 export function MuseumCanvas() {
   const [contextLost, setContextLost] = useState(false);
   const [isSoftwareRenderer] = useState<boolean>(() =>
     isSoftwareWebGLRenderer()
   );
+  const [isMobile] = useState<boolean>(() => isMobileTouchDevice());
   const cleanupRef = useRef<(() => void) | null>(null);
   const layout = useMuseumStore((state) => state.layout);
   const rooms = useMuseumStore((state) => state.rooms);
@@ -129,6 +115,7 @@ export function MuseumCanvas() {
       gl: THREE.WebGLRenderer;
       scene: THREE.Scene;
     }) => {
+      registerRendererAnisotropy(gl);
       const canvas = gl.domElement;
 
       const onLost = (event: Event) => {
@@ -186,7 +173,7 @@ export function MuseumCanvas() {
         className="touch-none overscroll-none"
         frameloop={isWishlistBookOpen ? 'never' : 'always'}
         shadows={isSoftwareRenderer ? false : 'percentage'}
-        dpr={isSoftwareRenderer ? 0.5 : [1, 1.5]}
+        dpr={isSoftwareRenderer ? 0.5 : isMobile ? [1.35, 1.75] : [1.25, 2]}
         camera={{
           fov: 45,
           near: 0.1,
@@ -201,8 +188,6 @@ export function MuseumCanvas() {
         }}
         onCreated={handleCreated}
       >
-        {!isSoftwareRenderer && <AdaptiveDpr pixelated />}
-        {!isSoftwareRenderer && <AdaptivePerformanceDriver />}
         <Lighting isSoftwareRenderer={isSoftwareRenderer} />
         <CameraRig />
 
@@ -267,7 +252,7 @@ export function MuseumCanvas() {
           </Suspense>
         </VisibilityManager>
 
-        {!isSoftwareRenderer && (
+        {!isSoftwareRenderer && !isMobile && (
           <EffectComposer multisampling={0}>
             <Bloom
               mipmapBlur
@@ -282,6 +267,16 @@ export function MuseumCanvas() {
 
         {!isSoftwareRenderer && <Preload all />}
       </Canvas>
+      {isMobile && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 58%, rgba(10, 9, 8, 0.52) 100%)',
+          }}
+        />
+      )}
     </div>
   );
 }
