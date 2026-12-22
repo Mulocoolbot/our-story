@@ -1,10 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Text } from '@react-three/drei';
+import { Text, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
+import {
+  DRACO_DECODER_PATH,
+  GALLERY_KIT_GLB,
+  configureGltfDecoder,
+  extractGalleryKitAssets,
+} from '@/lib/gltfLoaderConfig';
 import { resolveEffectiveAnisotropy } from '@/lib/pbrTextureRegistry';
 import {
   ComputedExhibit,
@@ -12,6 +18,7 @@ import {
   ROOM_HEIGHT,
 } from '@/lib/roomLayout';
 import { CeilingTrackSpotlight } from '@/components/canvas/fixtures/LightFixtures';
+import { GlbErrorBoundary } from '@/components/canvas/GlbModelBoundary';
 import {
   useZoneActive,
   useZoneEverActivated,
@@ -20,7 +27,113 @@ import { GalleryWallWash } from '@/components/canvas/shaders/GalleryWallWash';
 import { VolumetricLightShaft } from '@/components/canvas/shaders/VolumetricLightShaft';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
+configureGltfDecoder();
+
 const loadedImageElementCache = new Map<string, HTMLImageElement>();
+const FRAME_PROFILE_WIDTH = 0.08;
+
+interface GalleryDoubleFrameGlbProps {
+  frameW: number;
+  frameH: number;
+  active: boolean;
+  raycast: THREE.Object3D['raycast'];
+}
+
+function GalleryDoubleFrameGlb({
+  frameW,
+  frameH,
+  active,
+  raycast,
+}: GalleryDoubleFrameGlbProps) {
+  const { scene } = useGLTF(GALLERY_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractGalleryKitAssets(scene), [scene]);
+
+  const cx = (frameW + FRAME_PROFILE_WIDTH) / 2;
+  const cy = (frameH + FRAME_PROFILE_WIDTH) / 2;
+
+  const edgeTransforms = useMemo<
+    ReadonlyArray<{
+      key: string;
+      position: [number, number, number];
+      rotation: [number, number, number];
+      scale: [number, number, number];
+    }>
+  >(
+    () => [
+      { key: 'top', position: [0, cy, 0], rotation: [0, 0, 0], scale: [frameW, 1, 1] },
+      { key: 'bottom', position: [0, -cy, 0], rotation: [0, 0, Math.PI], scale: [frameW, 1, 1] },
+      { key: 'right', position: [cx, 0, 0], rotation: [0, 0, -Math.PI / 2], scale: [frameH, 1, 1] },
+      { key: 'left', position: [-cx, 0, 0], rotation: [0, 0, Math.PI / 2], scale: [frameH, 1, 1] },
+    ],
+    [cx, cy, frameW, frameH]
+  );
+
+  const cornerTransforms = useMemo<
+    ReadonlyArray<{
+      key: string;
+      position: [number, number, number];
+      rotation: [number, number, number];
+    }>
+  >(
+    () => [
+      { key: 'tr', position: [cx, cy, 0], rotation: [0, 0, 0] },
+      { key: 'br', position: [cx, -cy, 0], rotation: [0, 0, -Math.PI / 2] },
+      { key: 'bl', position: [-cx, -cy, 0], rotation: [0, 0, Math.PI] },
+      { key: 'tl', position: [-cx, cy, 0], rotation: [0, 0, Math.PI / 2] },
+    ],
+    [cx, cy]
+  );
+
+  return (
+    <group name="gallery-double-frame" position={[0, 0, -0.022]}>
+      {edgeTransforms.map((edge) => (
+        <group
+          key={edge.key}
+          position={edge.position}
+          rotation={edge.rotation}
+          scale={edge.scale}
+        >
+          {kit.frameEdgeBarParts.map((part) => (
+            <mesh
+              key={part.name}
+              geometry={part.geometry}
+              material={
+                active && part.isBrass && kit.brassHoverMaterial
+                  ? kit.brassHoverMaterial
+                  : part.material
+              }
+              castShadow={part.castShadow}
+              receiveShadow={part.receiveShadow}
+              raycast={raycast}
+            />
+          ))}
+        </group>
+      ))}
+      {cornerTransforms.map((corner) => (
+        <group
+          key={corner.key}
+          position={corner.position}
+          rotation={corner.rotation}
+        >
+          {kit.frameCornerCapParts.map((part) => (
+            <mesh
+              key={part.name}
+              geometry={part.geometry}
+              material={
+                active && part.isBrass && kit.brassHoverMaterial
+                  ? kit.brassHoverMaterial
+                  : part.material
+              }
+              castShadow={part.castShadow}
+              receiveShadow={part.receiveShadow}
+              raycast={raycast}
+            />
+          ))}
+        </group>
+      ))}
+    </group>
+  );
+}
 
 export interface ExhibitFrameProps {
   exhibit: ExhibitItem;
@@ -339,6 +452,18 @@ export function ExhibitFrame({
       ? 'VIDEO ARCHIVE — AWAITING FOOTAGE'
       : 'IMAGE ARCHIVE — AWAITING MEMORY';
 
+  const proceduralFrame = (
+    <mesh
+      position={[0, 0, -0.021]}
+      castShadow
+      receiveShadow
+      raycast={interactiveRaycast}
+      material={currentBrassMaterial}
+    >
+      <boxGeometry args={[frameW + 0.16, frameH + 0.16, 0.07]} />
+    </mesh>
+  );
+
   return (
     <group
       name={exhibit.id}
@@ -356,36 +481,38 @@ export function ExhibitFrame({
       }}
       onPointerOut={() => setHovered(false)}
     >
-      {/* Brushed Muted Brass Outer Frame */}
-      <mesh
-        castShadow
-        receiveShadow
-        raycast={interactiveRaycast}
-        material={currentBrassMaterial}
-      >
-        <boxGeometry args={[frameW + 0.16, frameH + 0.16, 0.07]} />
-      </mesh>
+      {/* Brushed Muted Brass Double-Step Profile Frame */}
+      <GlbErrorBoundary fallback={proceduralFrame}>
+        <Suspense fallback={proceduralFrame}>
+          <GalleryDoubleFrameGlb
+            frameW={frameW}
+            frameH={frameH}
+            active={active}
+            raycast={interactiveRaycast}
+          />
+        </Suspense>
+      </GlbErrorBoundary>
 
-      {/* Thin Passe-Partout / Mat Board (#EAE6DF) */}
+      {/* Thin Passe-Partout / Mat Board (#EAE6DF) recessed behind inner lip */}
       <mesh
-        position={[0, 0, 0.037]}
+        position={[0, 0, 0.016]}
         raycast={interactiveRaycast}
         material={matBoardMaterial}
       >
-        <planeGeometry args={[frameW + 0.02, frameH + 0.02]} />
+        <planeGeometry args={[frameW + 0.008, frameH + 0.008]} />
       </mesh>
 
       {/* Inner Canvas / Media Surface */}
       {mediaMaterial ? (
         <mesh
-          position={[0, 0, 0.041]}
+          position={[0, 0, 0.02]}
           raycast={interactiveRaycast}
           material={mediaMaterial}
         >
           <planeGeometry args={[innerW, innerH]} />
         </mesh>
       ) : (
-        <group position={[0, 0, 0.041]}>
+        <group position={[0, 0, 0.02]}>
           <mesh
             raycast={interactiveRaycast}
             material={placeholderCanvasMaterial}

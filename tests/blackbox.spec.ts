@@ -52,6 +52,14 @@ const RIGHT_EXHIBIT_CANDIDATES: ReadonlyArray<[number, number]> = [
   [0.94, 0.47],
 ];
 
+const CENTER_EXHIBIT_CANDIDATES: ReadonlyArray<[number, number]> = [
+  [0.5, 0.47],
+  [0.46, 0.47],
+  [0.54, 0.47],
+  [0.5, 0.42],
+  [0.5, 0.52],
+];
+
 function attachErrorCollectors(page: Page): ErrorCollectors {
   const collectors: ErrorCollectors = {
     consoleErrors: [],
@@ -2526,6 +2534,144 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     expect(
       fallbackWarnings,
       `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      webglWarnings,
+      `Unexpected WebGL shader warning/error: ${webglWarnings.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-35: Modular Gallery Kit .glb Integrity & Wing Rendering Check', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+
+    const kitRes = await page.request.get('/models/gallery-kit.glb');
+    expect(kitRes.status()).toBe(200);
+    const kitBuf = await kitRes.body();
+    expect(kitBuf.length).toBeGreaterThan(1024);
+    expect(kitBuf.length).toBeLessThan(950_000);
+    expect(kitBuf.subarray(0, 4).toString('ascii')).toBe('glTF');
+
+    const errors = attachErrorCollectors(page);
+    const webglWarnings: string[] = [];
+    const fallbackWarnings: string[] = [];
+    const externalDracoRequests: string[] = [];
+    let galleryKitStatus: number | null = null;
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        (msg.type() === 'warning' || msg.type() === 'error') &&
+        /THREE\.WebGLProgram|Shader Error|WebGL:\s*INVALID_|GL_INVALID_/i.test(
+          text
+        )
+      ) {
+        webglWarnings.push(`[${msg.type()}] ${text}`);
+      }
+      if (msg.type() === 'warning' && text.includes('[GlbErrorBoundary]')) {
+        fallbackWarnings.push(text);
+      }
+    });
+
+    page.on('request', (req) => {
+      if (/gstatic\.com\/draco/i.test(req.url())) {
+        externalDracoRequests.push(req.url());
+      }
+    });
+
+    page.on('response', (res) => {
+      if (
+        res.url().includes('/models/gallery-kit.glb') &&
+        res.request().method() === 'GET'
+      ) {
+        galleryKitStatus = res.status();
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (window as unknown as { __lostCount35?: number }).__lostCount35 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (window as unknown as { __lostCount35?: number }).__lostCount35 =
+          ((window as unknown as { __lostCount35?: number }).__lostCount35 ??
+            0) + 1;
+      });
+    });
+
+    // 1. Exterior -> Hub -> Wing A
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await enterWingFromHub(page, 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+
+    // 2. Scroll to frontal alignment inside Wing A
+    const box = await getCanvasBox(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    let sawAligned = false;
+    for (let step = 0; step < 24; step++) {
+      await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+      if ((await hud.getAttribute('data-exhibit-aligned')) === 'true') {
+        sawAligned = true;
+        break;
+      }
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(240);
+    }
+    expect(sawAligned).toBe(true);
+    await page.waitForTimeout(450);
+
+    // 3. Open InspectDrawer on aligned exhibit and close via Escape
+    await hoverAndClickCanvasPoint(page, [
+      ...CENTER_EXHIBIT_CANDIDATES,
+      ...LEFT_EXHIBIT_CANDIDATES,
+    ]);
+    const drawer = page.locator('aside[role="dialog"]');
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await page.waitForTimeout(350);
+
+    // 4. Return to Hub -> Wing B
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+    await page.waitForTimeout(700);
+
+    await enterWingFromHub(page, 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-b-sample');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    await scrollCanvasWheel(page, 120, 4, 140);
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    // 5. Final asset delivery, WebGL, shader, fallback, and context-loss assertions
+    expect(galleryKitStatus).toBe(200);
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount35?: number }).__lostCount35 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      externalDracoRequests,
+      `Unexpected external Draco CDN requests: ${externalDracoRequests.join(' | ')}`
     ).toEqual([]);
     expect(
       webglWarnings,

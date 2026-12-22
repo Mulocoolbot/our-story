@@ -35,6 +35,15 @@ const PIPELINE_TARGETS = [
     rawFile: 'lobby-hub.glb',
     outputFile: 'lobby-hub.glb',
   },
+  {
+    id: 'gallery-kit',
+    aliases: ['gallery-kit', 'kit'],
+    scriptFile: 'build_gallery_kit.py',
+    rawFile: 'gallery-kit.glb',
+    outputFile: 'gallery-kit.glb',
+    maxFileBytes: 900 * 1024,
+    preserveHierarchy: true,
+  },
 ];
 
 function log(message) {
@@ -167,7 +176,9 @@ function parseArgs(argv) {
     } else if (arg === '--only') {
       const value = argv[i + 1];
       if (!value || value.startsWith('--')) {
-        throw new Error('Flag --only requires a target id (museum-exterior | lobby-hub).');
+        throw new Error(
+          'Flag --only requires a target id (museum-exterior | lobby-hub | gallery-kit).'
+        );
       }
       onlyTarget = value.trim().toLowerCase();
       i += 1;
@@ -246,31 +257,34 @@ function compressGlbTarget(gltfTransform, rawGlbPath, target) {
   const finalGlbPath = path.join(OUTPUT_MODELS_DIR, target.outputFile);
 
   log(`Compressing ${target.outputFile} (Draco + WebP 1024px)...`);
-  const result = spawnSync(
-    gltfTransform.cmd,
-    [
-      ...gltfTransform.baseArgs,
-      'optimize',
-      rawGlbPath,
-      finalGlbPath,
-      '--compress',
-      'draco',
-      '--texture-compress',
-      'webp',
-      '--texture-size',
-      '1024',
-      // Preserve TEXCOORD_0 (world-scale UVMap_Tile) and TEXCOORD_1 (UVMap_AO)
-      // even before Three.js binds scanned CC0 PBR maps onto TEXCOORD_0 at runtime.
-      '--prune-attributes',
-      'false',
-      '--palette',
-      'false',
-    ],
-    {
-      cwd: ROOT_DIR,
-      stdio: 'inherit',
-    }
-  );
+  const optimizeArgs = [
+    ...gltfTransform.baseArgs,
+    'optimize',
+    rawGlbPath,
+    finalGlbPath,
+    '--compress',
+    'draco',
+    '--texture-compress',
+    'webp',
+    '--texture-size',
+    '1024',
+    // Preserve TEXCOORD_0 (world-scale UVMap_Tile) and TEXCOORD_1 (UVMap_AO)
+    // even before Three.js binds scanned CC0 PBR maps onto TEXCOORD_0 at runtime.
+    '--prune-attributes',
+    'false',
+    '--palette',
+    'false',
+  ];
+  if (target.preserveHierarchy) {
+    // Keep modular kit nodes (pillar, frame bars/corners, spotlight, plaque) distinct
+    // for independent runtime instantiation and gimbal rotation.
+    optimizeArgs.push('--flatten', 'false', '--join', 'false');
+  }
+
+  const result = spawnSync(gltfTransform.cmd, optimizeArgs, {
+    cwd: ROOT_DIR,
+    stdio: 'inherit',
+  });
 
   if (result.error) {
     throw new Error(
@@ -322,11 +336,16 @@ function printSizeReport(builtRecords, allTargets) {
       log(`  ${target.outputFile}: ${formatBytes(finalBytes)} (existing)`);
     }
 
-    if (finalBytes > MAX_SINGLE_FILE_BYTES) {
+    const targetLimitBytes = target.maxFileBytes ?? MAX_SINGLE_FILE_BYTES;
+    if (finalBytes > targetLimitBytes) {
       hasSingleFileWarning = true;
-      logWarn(
-        `${target.outputFile} exceeds the 2.00 MB per-file target (${formatBytes(finalBytes)}).`
-      );
+      const msg =
+        `${target.outputFile} exceeds its ${formatBytes(targetLimitBytes)} per-file limit ` +
+        `(${formatBytes(finalBytes)}).`;
+      if (typeof target.maxFileBytes === 'number') {
+        throw new Error(msg);
+      }
+      logWarn(msg);
     }
   }
 

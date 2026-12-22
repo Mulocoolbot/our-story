@@ -1,9 +1,21 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { Suspense, useEffect, useMemo } from 'react';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { GlbErrorBoundary } from '@/components/canvas/GlbModelBoundary';
+import {
+  DRACO_DECODER_PATH,
+  GALLERY_KIT_GLB,
+  configureGltfDecoder,
+  extractGalleryKitAssets,
+} from '@/lib/gltfLoaderConfig';
 import { getPbrNormalRoughnessPair } from '@/lib/pbrTextureRegistry';
 import type { Vec3 } from '@/lib/roomLayout';
+
+configureGltfDecoder();
+
+const KIT_STEM_HEIGHT = 0.24;
 
 const NOOP_RAYCAST = () => null;
 const WARM_LENS_HEX = '#FFF0D6';
@@ -509,6 +521,59 @@ export interface CeilingTrackSpotlightProps {
   name?: string;
 }
 
+interface TrackSpotlightGlbFixtureProps {
+  stemLength: number;
+  yokeYawY: number;
+  headQuaternion: THREE.Quaternion;
+  active: boolean;
+}
+
+function TrackSpotlightGlbFixture({
+  stemLength,
+  yokeYawY,
+  headQuaternion,
+  active,
+}: TrackSpotlightGlbFixtureProps) {
+  const { scene } = useGLTF(GALLERY_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractGalleryKitAssets(scene), [scene]);
+  const mountScaleY = stemLength / KIT_STEM_HEIGHT;
+
+  return (
+    <group position={[0, -stemLength, 0]}>
+      <group rotation={[0, yokeYawY, 0]} scale={[1, mountScaleY, 1]}>
+        {kit.spotlightMountParts.map((part) => (
+          <mesh
+            key={part.name}
+            geometry={part.geometry}
+            material={part.material}
+            castShadow={false}
+            receiveShadow={false}
+            raycast={NOOP_RAYCAST}
+          />
+        ))}
+      </group>
+
+      <group quaternion={headQuaternion}>
+        {kit.spotlightHeadParts.map((part) => {
+          const lensMat = active
+            ? kit.spotlightLensLitMaterial
+            : kit.spotlightLensUnlitMaterial;
+          return (
+            <mesh
+              key={part.name}
+              geometry={part.geometry}
+              material={part.isEmissive && lensMat ? lensMat : part.material}
+              castShadow={false}
+              receiveShadow={false}
+              raycast={NOOP_RAYCAST}
+            />
+          );
+        })}
+      </group>
+    </group>
+  );
+}
+
 export function CeilingTrackSpotlight({
   position,
   targetPosition,
@@ -531,12 +596,10 @@ export function CeilingTrackSpotlight({
   const [px, py, pz] = position;
   const [tx, ty, tz] = targetPosition;
 
-  const headQuaternion = useMemo(() => {
-    const targetRel = new THREE.Vector3(
-      tx - px,
-      ty - (py - stemLength),
-      tz - pz
-    );
+  const { headQuaternion, yokeYawY } = useMemo(() => {
+    const dx = tx - px;
+    const dz = tz - pz;
+    const targetRel = new THREE.Vector3(dx, ty - (py - stemLength), dz);
     if (targetRel.lengthSq() < 1e-8) {
       targetRel.set(0, -1, 0);
     }
@@ -552,7 +615,10 @@ export function CeilingTrackSpotlight({
       new THREE.Vector3(0, 0, 0),
       up
     );
-    return new THREE.Quaternion().setFromRotationMatrix(lookMatrix);
+    return {
+      headQuaternion: new THREE.Quaternion().setFromRotationMatrix(lookMatrix),
+      yokeYawY: Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0,
+    };
   }, [px, py, pz, tx, ty, tz, stemLength]);
 
   const trackSize: Vec3 =
@@ -562,27 +628,8 @@ export function CeilingTrackSpotlight({
       ? [Math.max(0.08, trackLength - 0.04), 0.006, 0.016]
       : [0.016, 0.006, Math.max(0.08, trackLength - 0.04)];
 
-  return (
-    <group name={name} position={position}>
-      <mesh
-        position={[0, -0.018, 0]}
-        castShadow={false}
-        receiveShadow={false}
-        raycast={NOOP_RAYCAST}
-        material={matteCharcoal}
-      >
-        <boxGeometry args={trackSize} />
-      </mesh>
-      <mesh
-        position={[0, -0.038, 0]}
-        castShadow={false}
-        receiveShadow={false}
-        raycast={NOOP_RAYCAST}
-        material={brushedBrass}
-      >
-        <boxGeometry args={conductorSize} />
-      </mesh>
-
+  const proceduralFixture = (
+    <>
       <mesh
         position={[0, -0.052, 0]}
         castShadow={false}
@@ -663,6 +710,40 @@ export function CeilingTrackSpotlight({
           <circleGeometry args={[0.047, 20]} />
         </mesh>
       </group>
+    </>
+  );
+
+  return (
+    <group name={name} position={position}>
+      <mesh
+        position={[0, -0.018, 0]}
+        castShadow={false}
+        receiveShadow={false}
+        raycast={NOOP_RAYCAST}
+        material={matteCharcoal}
+      >
+        <boxGeometry args={trackSize} />
+      </mesh>
+      <mesh
+        position={[0, -0.038, 0]}
+        castShadow={false}
+        receiveShadow={false}
+        raycast={NOOP_RAYCAST}
+        material={brushedBrass}
+      >
+        <boxGeometry args={conductorSize} />
+      </mesh>
+
+      <GlbErrorBoundary fallback={proceduralFixture}>
+        <Suspense fallback={proceduralFixture}>
+          <TrackSpotlightGlbFixture
+            stemLength={stemLength}
+            yokeYawY={yokeYawY}
+            headQuaternion={headQuaternion}
+            active={active}
+          />
+        </Suspense>
+      </GlbErrorBoundary>
     </group>
   );
 }

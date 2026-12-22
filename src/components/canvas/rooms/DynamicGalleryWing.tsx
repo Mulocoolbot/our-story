@@ -1,9 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Text, useTexture } from '@react-three/drei';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Text, useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { audioManager } from '@/lib/audioManager';
+import {
+  DRACO_DECODER_PATH,
+  GALLERY_KIT_GLB,
+  configureGltfDecoder,
+  extractGalleryKitAssets,
+} from '@/lib/gltfLoaderConfig';
 import {
   MUSEUM_CC0_TEXTURE_PATHS,
   createMuseumMaterialSet,
@@ -16,6 +22,7 @@ import {
   ComputedRoom,
   ENTRY_ZONE_LENGTH,
 } from '@/lib/roomLayout';
+import { GlbErrorBoundary } from '@/components/canvas/GlbModelBoundary';
 import { ExhibitFrame } from '@/components/canvas/rooms/ExhibitFrame';
 import {
   DustMotes,
@@ -23,6 +30,88 @@ import {
 } from '@/components/canvas/shaders/DustMotes';
 import { useZoneActive } from '@/components/canvas/VisibilityZone';
 import { useMuseumStore } from '@/store/useMuseumStore';
+
+configureGltfDecoder();
+
+const KIT_PILLAR_HEIGHT = 5.4;
+
+interface GalleryBayPillarsGlbProps {
+  roomId: string;
+  width: number;
+  height: number;
+  bayBoundaryZs: readonly number[];
+}
+
+function GalleryBayPillarsGlb({
+  roomId,
+  width,
+  height,
+  bayBoundaryZs,
+}: GalleryBayPillarsGlbProps) {
+  const { scene } = useGLTF(GALLERY_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractGalleryKitAssets(scene), [scene]);
+  const pillarScaleY = height / KIT_PILLAR_HEIGHT;
+
+  return (
+    <>
+      {bayBoundaryZs.map((bz, idx) => (
+        <group key={`pilaster-glb-${roomId}-${idx}`}>
+          {([-1, 1] as const).map((sideSign) => (
+            <group
+              key={`pilaster-glb-${idx}-${sideSign}`}
+              position={[sideSign * (width / 2 - 0.14), 0, bz]}
+              scale={[1, pillarScaleY, 1]}
+            >
+              {kit.pillarParts.map((part) => (
+                <mesh
+                  key={part.name}
+                  geometry={part.geometry}
+                  material={part.material}
+                  castShadow={part.castShadow}
+                  receiveShadow={part.receiveShadow}
+                />
+              ))}
+            </group>
+          ))}
+        </group>
+      ))}
+    </>
+  );
+}
+
+interface GalleryPlaqueMountGlbProps {
+  scale?: [number, number, number];
+  active?: boolean;
+  raycast?: THREE.Object3D['raycast'];
+}
+
+function GalleryPlaqueMountGlb({
+  scale = [1, 1, 1],
+  active = false,
+  raycast,
+}: GalleryPlaqueMountGlbProps) {
+  const { scene } = useGLTF(GALLERY_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractGalleryKitAssets(scene), [scene]);
+
+  return (
+    <group scale={scale}>
+      {kit.plaqueMountParts.map((part) => (
+        <mesh
+          key={part.name}
+          geometry={part.geometry}
+          material={
+            active && part.isBrass && kit.brassHoverMaterial
+              ? kit.brassHoverMaterial
+              : part.material
+          }
+          castShadow={part.castShadow}
+          receiveShadow={part.receiveShadow}
+          {...(raycast ? { raycast } : {})}
+        />
+      ))}
+    </group>
+  );
+}
 
 export interface DynamicGalleryWingProps {
   room: ComputedRoom;
@@ -63,6 +152,45 @@ function EndOfWingWall({
   const activeBrass = activeHovered
     ? materials.mutedBrassHover
     : materials.mutedBrass;
+
+  const proceduralReturnPlaque = (
+    <>
+      <mesh
+        raycast={interactiveRaycast}
+        material={materials.plaqueBacking}
+      >
+        <boxGeometry args={[2.56, 0.78, 0.04]} />
+      </mesh>
+      <mesh
+        position={[0, 0.39, 0.015]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[2.6, 0.024, 0.03]} />
+      </mesh>
+      <mesh
+        position={[0, -0.39, 0.015]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[2.6, 0.024, 0.03]} />
+      </mesh>
+      <mesh
+        position={[-1.29, 0, 0.015]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[0.024, 0.804, 0.03]} />
+      </mesh>
+      <mesh
+        position={[1.29, 0, 0.015]}
+        raycast={interactiveRaycast}
+        material={activeBrass}
+      >
+        <boxGeometry args={[0.024, 0.804, 0.03]} />
+      </mesh>
+    </>
+  );
 
   return (
     <group name="end-of-wing-wall" position={[0, 0, -depth / 2]}>
@@ -159,40 +287,15 @@ function EndOfWingWall({
         }}
         onPointerOut={() => setHovered(false)}
       >
-        <mesh
-          raycast={interactiveRaycast}
-          material={materials.plaqueBacking}
-        >
-          <boxGeometry args={[2.56, 0.78, 0.04]} />
-        </mesh>
-        <mesh
-          position={[0, 0.39, 0.015]}
-          raycast={interactiveRaycast}
-          material={activeBrass}
-        >
-          <boxGeometry args={[2.6, 0.024, 0.03]} />
-        </mesh>
-        <mesh
-          position={[0, -0.39, 0.015]}
-          raycast={interactiveRaycast}
-          material={activeBrass}
-        >
-          <boxGeometry args={[2.6, 0.024, 0.03]} />
-        </mesh>
-        <mesh
-          position={[-1.29, 0, 0.015]}
-          raycast={interactiveRaycast}
-          material={activeBrass}
-        >
-          <boxGeometry args={[0.024, 0.804, 0.03]} />
-        </mesh>
-        <mesh
-          position={[1.29, 0, 0.015]}
-          raycast={interactiveRaycast}
-          material={activeBrass}
-        >
-          <boxGeometry args={[0.024, 0.804, 0.03]} />
-        </mesh>
+        <GlbErrorBoundary fallback={proceduralReturnPlaque}>
+          <Suspense fallback={proceduralReturnPlaque}>
+            <GalleryPlaqueMountGlb
+              scale={[2.56 / 2.3, 0.78 / 0.92, 1]}
+              active={activeHovered}
+              raycast={interactiveRaycast}
+            />
+          </Suspense>
+        </GlbErrorBoundary>
 
         <Text
           raycast={NOOP_RAYCAST}
@@ -329,6 +432,56 @@ export function DynamicGalleryWing({
     setHasInteractedAudio(true);
     returnToHub();
   };
+
+  const proceduralEntryPlaque = (
+    <>
+      <mesh material={materials.plaqueBacking}>
+        <boxGeometry args={[2.3, 0.92, 0.04]} />
+      </mesh>
+      <mesh position={[0, 0.45, 0.015]} material={materials.mutedBrass}>
+        <boxGeometry args={[2.32, 0.02, 0.015]} />
+      </mesh>
+      <mesh position={[0, -0.45, 0.015]} material={materials.mutedBrass}>
+        <boxGeometry args={[2.32, 0.02, 0.015]} />
+      </mesh>
+    </>
+  );
+
+  const proceduralBayPillars = (
+    <>
+      {bayBoundaryZs.map((bz, idx) => (
+        <group key={`pilaster-${room.id}-${idx}`}>
+          {[-1, 1].map((sideSign) => (
+            <group
+              key={`pilaster-${idx}-${sideSign}`}
+              position={[sideSign * (width / 2 - 0.14), 0, bz]}
+            >
+              <mesh
+                position={[0, height / 2, 0]}
+                castShadow
+                receiveShadow
+                material={materials.galleryWallPlaster}
+              >
+                <boxGeometry args={[0.28, height, 0.42]} />
+              </mesh>
+              <mesh
+                position={[0, 0.11, 0]}
+                material={materials.architecturalTrim}
+              >
+                <boxGeometry args={[0.32, 0.22, 0.46]} />
+              </mesh>
+              <mesh
+                position={[0, height - 0.22, 0]}
+                material={materials.mutedBrass}
+              >
+                <boxGeometry args={[0.3, 0.025, 0.44]} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+    </>
+  );
 
   return (
     <group name={room.id}>
@@ -469,15 +622,11 @@ export function DynamicGalleryWing({
           position={[-width / 2 + 0.05, 2.05, depth / 2 - 2.1]}
           rotation={[0, Math.PI / 2, 0]}
         >
-          <mesh material={materials.plaqueBacking}>
-            <boxGeometry args={[2.3, 0.92, 0.04]} />
-          </mesh>
-          <mesh position={[0, 0.45, 0.015]} material={materials.mutedBrass}>
-            <boxGeometry args={[2.32, 0.02, 0.015]} />
-          </mesh>
-          <mesh position={[0, -0.45, 0.015]} material={materials.mutedBrass}>
-            <boxGeometry args={[2.32, 0.02, 0.015]} />
-          </mesh>
+          <GlbErrorBoundary fallback={proceduralEntryPlaque}>
+            <Suspense fallback={proceduralEntryPlaque}>
+              <GalleryPlaqueMountGlb />
+            </Suspense>
+          </GlbErrorBoundary>
           <Text
             raycast={NOOP_RAYCAST}
             sdfGlyphSize={64}
@@ -524,37 +673,16 @@ export function DynamicGalleryWing({
         </group>
 
         {/* Modular Symmetrical Wall Pilasters at Bay Boundaries */}
-        {bayBoundaryZs.map((bz, idx) => (
-          <group key={`pilaster-${room.id}-${idx}`}>
-            {[-1, 1].map((sideSign) => (
-              <group
-                key={`pilaster-${idx}-${sideSign}`}
-                position={[sideSign * (width / 2 - 0.14), 0, bz]}
-              >
-                <mesh
-                  position={[0, height / 2, 0]}
-                  castShadow
-                  receiveShadow
-                  material={materials.galleryWallPlaster}
-                >
-                  <boxGeometry args={[0.28, height, 0.42]} />
-                </mesh>
-                <mesh
-                  position={[0, 0.11, 0]}
-                  material={materials.architecturalTrim}
-                >
-                  <boxGeometry args={[0.32, 0.22, 0.46]} />
-                </mesh>
-                <mesh
-                  position={[0, height - 0.22, 0]}
-                  material={materials.mutedBrass}
-                >
-                  <boxGeometry args={[0.3, 0.025, 0.44]} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-        ))}
+        <GlbErrorBoundary fallback={proceduralBayPillars}>
+          <Suspense fallback={proceduralBayPillars}>
+            <GalleryBayPillarsGlb
+              roomId={room.id}
+              width={width}
+              height={height}
+              bayBoundaryZs={bayBoundaryZs}
+            />
+          </Suspense>
+        </GlbErrorBoundary>
 
         {/* Modular Recessed Ceiling Coffers & Warm Overhead Ambient Fill per Bay */}
         {bayCenterZs.map((cz, idx) => (
