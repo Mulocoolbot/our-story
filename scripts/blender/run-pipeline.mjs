@@ -44,6 +44,15 @@ const PIPELINE_TARGETS = [
     maxFileBytes: 900 * 1024,
     preserveHierarchy: true,
   },
+  {
+    id: 'book-kit',
+    aliases: ['book-kit', 'wishlist-book-kit', 'book'],
+    scriptFile: 'build_wishlist_book_kit.py',
+    rawFile: 'wishlist-book-kit.glb',
+    outputFile: 'wishlist-book-kit.glb',
+    maxFileBytes: 600 * 1024,
+    preserveHierarchy: true,
+  },
 ];
 
 function log(message) {
@@ -177,7 +186,7 @@ function parseArgs(argv) {
       const value = argv[i + 1];
       if (!value || value.startsWith('--')) {
         throw new Error(
-          'Flag --only requires a target id (museum-exterior | lobby-hub | gallery-kit).'
+          'Flag --only requires a target id (museum-exterior | lobby-hub | gallery-kit | book-kit).'
         );
       }
       onlyTarget = value.trim().toLowerCase();

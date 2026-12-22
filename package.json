@@ -11,6 +11,7 @@
     "seed:curators": "node scripts/seed-curators.mjs",
     "build:models": "node scripts/blender/run-pipeline.mjs",
     "build:gallery-kit": "node scripts/blender/run-pipeline.mjs --only=gallery-kit",
+    "build:book-kit": "node scripts/blender/run-pipeline.mjs --only=book-kit",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate"
   },

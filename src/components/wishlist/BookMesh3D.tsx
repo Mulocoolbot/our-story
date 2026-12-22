@@ -1,14 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { BookPageModel } from '@/lib/bookPagination';
+import { GlbErrorBoundary } from '@/components/canvas/GlbModelBoundary';
+import {
+  DRACO_DECODER_PATH,
+  WISHLIST_BOOK_KIT_GLB,
+  configureGltfDecoder,
+  extractWishlistBookKitAssets,
+} from '@/lib/gltfLoaderConfig';
 import {
   applyPhotorealisticPbrToMaterial,
   getPbrNormalRoughnessPair,
 } from '@/lib/pbrTextureRegistry';
 import { createPageEdgeTexture } from '@/lib/bookPageTextures';
+
+configureGltfDecoder();
 
 export const BOOK_PAGE_W = 1.8;
 export const BOOK_PAGE_H = 2.4;
@@ -110,6 +120,239 @@ function restoreFlatSheetGeometry(
   geometry.computeVertexNormals();
 }
 
+function BookSpineBackGlb() {
+  const { scene } = useGLTF(WISHLIST_BOOK_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractWishlistBookKitAssets(scene), [scene]);
+
+  return (
+    <group name="book-spine-back-glb">
+      {kit.spineBackParts.map((part) => (
+        <mesh
+          key={part.name}
+          geometry={part.geometry}
+          material={part.material}
+          raycast={NOOP_RAYCAST}
+          castShadow={part.castShadow}
+          receiveShadow={part.receiveShadow}
+        />
+      ))}
+    </group>
+  );
+}
+
+function BookBinderRingsGlb() {
+  const { scene } = useGLTF(WISHLIST_BOOK_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractWishlistBookKitAssets(scene), [scene]);
+
+  return (
+    <>
+      {SPINE_RIB_OFFSETS.map((yPos) => (
+        <group key={yPos} position={[0, yPos, 0]} rotation={[0, 0, 0]}>
+          {kit.binderRingParts.map((part) => (
+            <mesh
+              key={part.name}
+              geometry={part.geometry}
+              material={part.material}
+              raycast={NOOP_RAYCAST}
+              castShadow={part.castShadow}
+              receiveShadow={part.receiveShadow}
+            />
+          ))}
+        </group>
+      ))}
+    </>
+  );
+}
+
+interface CoverEmbossFacesProps {
+  leaf: BookLeafRenderItem;
+  geometry: THREE.PlaneGeometry;
+  zOffset: number;
+  isFrontCoverClosed: boolean;
+  isBackCoverClosed: boolean;
+  leatherNormalMap: THREE.Texture | null;
+  leatherRoughnessMap: THREE.Texture | null;
+  leatherNormalScale: THREE.Vector2;
+  polygonOffset?: boolean;
+  onFrontClick: (event: ThreeEvent<MouseEvent>) => void;
+  onBackClick: (event: ThreeEvent<MouseEvent>) => void;
+  onCoverHover: BookMesh3DProps['onCoverHover'];
+}
+
+function CoverEmbossFaces({
+  leaf,
+  geometry,
+  zOffset,
+  isFrontCoverClosed,
+  isBackCoverClosed,
+  leatherNormalMap,
+  leatherRoughnessMap,
+  leatherNormalScale,
+  polygonOffset = false,
+  onFrontClick,
+  onBackClick,
+  onCoverHover,
+}: CoverEmbossFacesProps) {
+  return (
+    <>
+      <mesh
+        geometry={geometry}
+        position={[0, 0, zOffset]}
+        raycast={isFrontCoverClosed ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
+        castShadow
+        receiveShadow
+        onClick={onFrontClick}
+        onPointerMove={(event) => {
+          if (!isFrontCoverClosed) return;
+          event.stopPropagation();
+          onCoverHover(true);
+        }}
+        onPointerOut={(event) => {
+          if (!isFrontCoverClosed) return;
+          event.stopPropagation();
+          onCoverHover(false);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.frontTexture}
+          roughness={0.7}
+          metalness={0.06}
+          normalMap={leatherNormalMap ?? undefined}
+          normalScale={leatherNormalScale}
+          roughnessMap={leatherRoughnessMap ?? undefined}
+          envMapIntensity={0.9}
+          side={THREE.FrontSide}
+          polygonOffset={polygonOffset}
+          polygonOffsetFactor={polygonOffset ? -1 : 0}
+          polygonOffsetUnits={polygonOffset ? -1 : 0}
+        />
+      </mesh>
+      <mesh
+        geometry={geometry}
+        position={[0, 0, -zOffset]}
+        raycast={isBackCoverClosed ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
+        castShadow
+        receiveShadow
+        onClick={onBackClick}
+        onPointerMove={(event) => {
+          if (!isBackCoverClosed) return;
+          event.stopPropagation();
+          onCoverHover(true);
+        }}
+        onPointerOut={(event) => {
+          if (!isBackCoverClosed) return;
+          event.stopPropagation();
+          onCoverHover(false);
+        }}
+      >
+        <meshStandardMaterial
+          map={leaf.backTexture}
+          roughness={0.7}
+          metalness={0.06}
+          normalMap={leatherNormalMap ?? undefined}
+          normalScale={leatherNormalScale}
+          roughnessMap={leatherRoughnessMap ?? undefined}
+          envMapIntensity={0.9}
+          side={THREE.BackSide}
+          polygonOffset={polygonOffset}
+          polygonOffsetFactor={polygonOffset ? -1 : 0}
+          polygonOffsetUnits={polygonOffset ? -1 : 0}
+        />
+      </mesh>
+    </>
+  );
+}
+
+interface CoverHardwareGlbProps {
+  leaf: BookLeafRenderItem;
+  glbCoverFaceGeo: THREE.PlaneGeometry;
+  isFrontCoverClosed: boolean;
+  isBackCoverClosed: boolean;
+  leatherNormalMap: THREE.Texture | null;
+  leatherRoughnessMap: THREE.Texture | null;
+  leatherNormalScale: THREE.Vector2;
+  onFrontClick: (event: ThreeEvent<MouseEvent>) => void;
+  onBackClick: (event: ThreeEvent<MouseEvent>) => void;
+  onCoverHover: BookMesh3DProps['onCoverHover'];
+}
+
+function CoverHardwareGlb({
+  leaf,
+  glbCoverFaceGeo,
+  isFrontCoverClosed,
+  isBackCoverClosed,
+  leatherNormalMap,
+  leatherRoughnessMap,
+  leatherNormalScale,
+  onFrontClick,
+  onBackClick,
+  onCoverHover,
+}: CoverHardwareGlbProps) {
+  const { scene } = useGLTF(WISHLIST_BOOK_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractWishlistBookKitAssets(scene), [scene]);
+
+  return (
+    <>
+      <group name="book-leather-cover-shell-glb">
+        {kit.coverShellParts.map((part) => (
+          <mesh
+            key={part.name}
+            geometry={part.geometry}
+            material={part.material}
+            raycast={NOOP_RAYCAST}
+            castShadow={part.castShadow}
+            receiveShadow={part.receiveShadow}
+          />
+        ))}
+      </group>
+      <group
+        position={[BOOK_COVER_W - 0.065, BOOK_COVER_H / 2 - 0.065, 0]}
+        rotation={[0, 0, 0]}
+      >
+        {kit.brassCornerGuardParts.map((part) => (
+          <mesh
+            key={part.name}
+            geometry={part.geometry}
+            material={part.material}
+            raycast={NOOP_RAYCAST}
+            castShadow={part.castShadow}
+            receiveShadow={part.receiveShadow}
+          />
+        ))}
+      </group>
+      <group
+        position={[BOOK_COVER_W - 0.065, -BOOK_COVER_H / 2 + 0.065, 0]}
+        rotation={[0, 0, -Math.PI / 2]}
+      >
+        {kit.brassCornerGuardParts.map((part) => (
+          <mesh
+            key={part.name}
+            geometry={part.geometry}
+            material={part.material}
+            raycast={NOOP_RAYCAST}
+            castShadow={part.castShadow}
+            receiveShadow={part.receiveShadow}
+          />
+        ))}
+      </group>
+      <CoverEmbossFaces
+        leaf={leaf}
+        geometry={glbCoverFaceGeo}
+        zOffset={BOOK_COVER_T * 0.5 + 0.0012}
+        isFrontCoverClosed={isFrontCoverClosed}
+        isBackCoverClosed={isBackCoverClosed}
+        leatherNormalMap={leatherNormalMap}
+        leatherRoughnessMap={leatherRoughnessMap}
+        leatherNormalScale={leatherNormalScale}
+        polygonOffset
+        onFrontClick={onFrontClick}
+        onBackClick={onBackClick}
+        onCoverHover={onCoverHover}
+      />
+    </>
+  );
+}
+
 interface CoverLeafMeshProps {
   leaf: BookLeafRenderItem;
   totalLeaves: number;
@@ -117,6 +360,7 @@ interface CoverLeafMeshProps {
   bookTurnProgressRef: MutableRefObject<number>;
   coverBoardGeo: THREE.BoxGeometry;
   coverFaceGeo: THREE.PlaneGeometry;
+  glbCoverFaceGeo: THREE.PlaneGeometry;
   cornerCapGeo: THREE.BoxGeometry;
   leatherMat: THREE.MeshStandardMaterial;
   brassMat: THREE.MeshStandardMaterial;
@@ -134,6 +378,7 @@ function CoverLeafMesh({
   bookTurnProgressRef,
   coverBoardGeo,
   coverFaceGeo,
+  glbCoverFaceGeo,
   cornerCapGeo,
   leatherMat,
   brassMat,
@@ -177,8 +422,8 @@ function CoverLeafMesh({
     onCoverFaceClick(leaf.leafIndex, 'back');
   };
 
-  return (
-    <group ref={hingeRef} position={[0, 0, 0]}>
+  const proceduralCoverHardware = (
+    <>
       <mesh
         geometry={coverBoardGeo}
         material={leatherMat}
@@ -198,64 +443,40 @@ function CoverLeafMesh({
         raycast={NOOP_RAYCAST}
         position={[BOOK_COVER_W - 0.065, -BOOK_COVER_H / 2 + 0.065, 0]}
       />
-      <mesh
+      <CoverEmbossFaces
+        leaf={leaf}
         geometry={coverFaceGeo}
-        position={[0, 0, BOOK_COVER_T * 0.5 + 0.0015]}
-        raycast={isFrontCoverClosed ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
-        castShadow
-        receiveShadow
-        onClick={handleFrontClick}
-        onPointerMove={(event) => {
-          if (!isFrontCoverClosed) return;
-          event.stopPropagation();
-          onCoverHover(true);
-        }}
-        onPointerOut={(event) => {
-          if (!isFrontCoverClosed) return;
-          event.stopPropagation();
-          onCoverHover(false);
-        }}
-      >
-        <meshStandardMaterial
-          map={leaf.frontTexture}
-          roughness={0.7}
-          metalness={0.06}
-          normalMap={leatherNormalMap ?? undefined}
-          normalScale={leatherNormalScale}
-          roughnessMap={leatherRoughnessMap ?? undefined}
-          envMapIntensity={0.9}
-          side={THREE.FrontSide}
-        />
-      </mesh>
-      <mesh
-        geometry={coverFaceGeo}
-        position={[0, 0, -BOOK_COVER_T * 0.5 - 0.0015]}
-        raycast={isBackCoverClosed ? THREE.Mesh.prototype.raycast : NOOP_RAYCAST}
-        castShadow
-        receiveShadow
-        onClick={handleBackClick}
-        onPointerMove={(event) => {
-          if (!isBackCoverClosed) return;
-          event.stopPropagation();
-          onCoverHover(true);
-        }}
-        onPointerOut={(event) => {
-          if (!isBackCoverClosed) return;
-          event.stopPropagation();
-          onCoverHover(false);
-        }}
-      >
-        <meshStandardMaterial
-          map={leaf.backTexture}
-          roughness={0.7}
-          metalness={0.06}
-          normalMap={leatherNormalMap ?? undefined}
-          normalScale={leatherNormalScale}
-          roughnessMap={leatherRoughnessMap ?? undefined}
-          envMapIntensity={0.9}
-          side={THREE.BackSide}
-        />
-      </mesh>
+        zOffset={BOOK_COVER_T * 0.5 + 0.0015}
+        isFrontCoverClosed={isFrontCoverClosed}
+        isBackCoverClosed={isBackCoverClosed}
+        leatherNormalMap={leatherNormalMap}
+        leatherRoughnessMap={leatherRoughnessMap}
+        leatherNormalScale={leatherNormalScale}
+        onFrontClick={handleFrontClick}
+        onBackClick={handleBackClick}
+        onCoverHover={onCoverHover}
+      />
+    </>
+  );
+
+  return (
+    <group ref={hingeRef} position={[0, 0, 0]}>
+      <GlbErrorBoundary fallback={proceduralCoverHardware}>
+        <Suspense fallback={proceduralCoverHardware}>
+          <CoverHardwareGlb
+            leaf={leaf}
+            glbCoverFaceGeo={glbCoverFaceGeo}
+            isFrontCoverClosed={isFrontCoverClosed}
+            isBackCoverClosed={isBackCoverClosed}
+            leatherNormalMap={leatherNormalMap}
+            leatherRoughnessMap={leatherRoughnessMap}
+            leatherNormalScale={leatherNormalScale}
+            onFrontClick={handleFrontClick}
+            onBackClick={handleBackClick}
+            onCoverHover={onCoverHover}
+          />
+        </Suspense>
+      </GlbErrorBoundary>
     </group>
   );
 }
@@ -393,6 +614,10 @@ export function BookMesh3D({
     const coverFace = new THREE.PlaneGeometry(BOOK_COVER_W, BOOK_COVER_H);
     coverFace.translate(BOOK_COVER_W * 0.5, 0, 0);
 
+    // Inset plane rests cleanly on BookLeatherCoverShell's flat center plateau (x: 0.068..1.860, y: -1.220..1.220)
+    const glbCoverFace = new THREE.PlaneGeometry(1.792, 2.44);
+    glbCoverFace.translate(0.964, 0, 0);
+
     const cornerCap = new THREE.BoxGeometry(0.14, 0.14, BOOK_COVER_T + 0.008);
 
     // Half-cylinder vertices sit strictly in z <= 0 so the spine never penetrates open pages.
@@ -413,6 +638,7 @@ export function BookMesh3D({
     return {
       coverBoard,
       coverFace,
+      glbCoverFace,
       cornerCap,
       spine,
       bindingRing,
@@ -481,6 +707,7 @@ export function BookMesh3D({
       pageEdgeTex.dispose();
       geometries.coverBoard.dispose();
       geometries.coverFace.dispose();
+      geometries.glbCoverFace.dispose();
       geometries.cornerCap.dispose();
       geometries.spine.dispose();
       geometries.bindingRing.dispose();
@@ -524,6 +751,31 @@ export function BookMesh3D({
 
   const totalLeaves = leaves.length;
 
+  const proceduralSpine = (
+    <mesh
+      geometry={geometries.spine}
+      material={sharedMaterials.leatherMat}
+      raycast={NOOP_RAYCAST}
+      castShadow
+      receiveShadow
+    />
+  );
+
+  const proceduralRings = (
+    <>
+      {SPINE_RIB_OFFSETS.map((yPos) => (
+        <mesh
+          key={yPos}
+          geometry={geometries.bindingRing}
+          material={sharedMaterials.brassMat}
+          raycast={NOOP_RAYCAST}
+          position={[0, yPos, 0]}
+          rotation={[Math.PI * 0.5, 0, 0]}
+        />
+      ))}
+    </>
+  );
+
   return (
     <group ref={bookRootRef} name="wishlist-book-root">
       {/* Recessed Rear Leather Spine (always at negative Z behind the paper block) */}
@@ -531,13 +783,11 @@ export function BookMesh3D({
         ref={spineGroupRef}
         position={[0, 0, -COVER_EXTRA_GAP - BOOK_COVER_T * 0.5 - 0.014]}
       >
-        <mesh
-          geometry={geometries.spine}
-          material={sharedMaterials.leatherMat}
-          raycast={NOOP_RAYCAST}
-          castShadow
-          receiveShadow
-        />
+        <GlbErrorBoundary fallback={proceduralSpine}>
+          <Suspense fallback={proceduralSpine}>
+            <BookSpineBackGlb />
+          </Suspense>
+        </GlbErrorBoundary>
       </group>
 
       {/* Subtle Open Center Gutter Crease & 4 Neat Binding Rings */}
@@ -549,16 +799,11 @@ export function BookMesh3D({
         visible={false}
       />
       <group ref={ringsGroupRef} visible={false}>
-        {SPINE_RIB_OFFSETS.map((yPos) => (
-          <mesh
-            key={yPos}
-            geometry={geometries.bindingRing}
-            material={sharedMaterials.brassMat}
-            raycast={NOOP_RAYCAST}
-            position={[0, yPos, 0]}
-            rotation={[Math.PI * 0.5, 0, 0]}
-          />
-        ))}
+        <GlbErrorBoundary fallback={proceduralRings}>
+          <Suspense fallback={proceduralRings}>
+            <BookBinderRingsGlb />
+          </Suspense>
+        </GlbErrorBoundary>
       </group>
 
       {/* Physical Multi-Leaf Stack */}
@@ -572,6 +817,7 @@ export function BookMesh3D({
             bookTurnProgressRef={bookTurnProgressRef}
             coverBoardGeo={geometries.coverBoard}
             coverFaceGeo={geometries.coverFace}
+            glbCoverFaceGeo={geometries.glbCoverFace}
             cornerCapGeo={geometries.cornerCap}
             leatherMat={sharedMaterials.leatherMat}
             brassMat={sharedMaterials.brassMat}

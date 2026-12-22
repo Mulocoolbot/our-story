@@ -1,16 +1,63 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { GlbErrorBoundary } from '@/components/canvas/GlbModelBoundary';
+import {
+  DRACO_DECODER_PATH,
+  WISHLIST_BOOK_KIT_GLB,
+  configureGltfDecoder,
+  extractWishlistBookKitAssets,
+} from '@/lib/gltfLoaderConfig';
 import { createFeatherVaneTexture } from '@/lib/bookPageTextures';
 import { applyPhotorealisticPbrToMaterial } from '@/lib/pbrTextureRegistry';
+
+configureGltfDecoder();
 
 interface QuillPen3DProps {
   visible: boolean;
   isCreateMode: boolean;
   createTargetPos: readonly [number, number, number] | null;
   onQuillClick: () => void;
+}
+
+function QuillPenGlb() {
+  const { scene } = useGLTF(WISHLIST_BOOK_KIT_GLB, DRACO_DECODER_PATH);
+  const kit = useMemo(() => extractWishlistBookKitAssets(scene), [scene]);
+
+  return (
+    <group name="quill-pen-assembly-glb">
+      {kit.quillShaftParts.map((part) => (
+        <mesh
+          key={part.name}
+          geometry={part.geometry}
+          material={part.material}
+          castShadow={part.castShadow}
+          receiveShadow={part.receiveShadow}
+        />
+      ))}
+      {kit.quillBrassNibParts.map((part) => (
+        <mesh
+          key={part.name}
+          geometry={part.geometry}
+          material={part.material}
+          castShadow={part.castShadow}
+          receiveShadow={part.receiveShadow}
+        />
+      ))}
+      {kit.quillFeatherVaneParts.map((part) => (
+        <mesh
+          key={part.name}
+          geometry={part.geometry}
+          material={part.material}
+          castShadow={part.castShadow}
+          receiveShadow={part.receiveShadow}
+        />
+      ))}
+    </group>
+  );
 }
 
 export function QuillPen3D({
@@ -51,7 +98,9 @@ export function QuillPen3D({
     pos.needsUpdate = true;
     vane.computeVertexNormals();
 
-    return { shaft, ferrule, nib, vane };
+    const hitCollider = new THREE.BoxGeometry(0.56, 0.9, 0.24);
+
+    return { shaft, ferrule, nib, vane, hitCollider };
   }, []);
 
   const materials = useMemo(() => {
@@ -91,8 +140,21 @@ export function QuillPen3D({
       roughness: 0.78,
       metalness: 0.04,
     });
+    const hitColliderMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
 
-    return { shaftMat, brassMat, inkTipMat, vaneMat, ownedTextures };
+    return {
+      shaftMat,
+      brassMat,
+      inkTipMat,
+      vaneMat,
+      hitColliderMat,
+      ownedTextures,
+    };
   }, [vaneTexture]);
 
   useEffect(() => {
@@ -105,10 +167,12 @@ export function QuillPen3D({
       geometries.ferrule.dispose();
       geometries.nib.dispose();
       geometries.vane.dispose();
+      geometries.hitCollider.dispose();
       materials.shaftMat.dispose();
       materials.brassMat.dispose();
       materials.inkTipMat.dispose();
       materials.vaneMat.dispose();
+      materials.hitColliderMat.dispose();
       document.body.style.cursor = 'auto';
     };
   }, [vaneTexture, geometries, materials]);
@@ -159,25 +223,8 @@ export function QuillPen3D({
     onQuillClick();
   };
 
-  return (
-    <group
-      ref={groupRef}
-      visible={visible}
-      position={[1.44, 0.72, -0.26]}
-      rotation={[0.08, -0.14, -0.44]}
-      onClick={handleClick}
-      onPointerOver={(event) => {
-        event.stopPropagation();
-        if (!visible) return;
-        setHovered(true);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={(event) => {
-        event.stopPropagation();
-        setHovered(false);
-        document.body.style.cursor = 'auto';
-      }}
-    >
+  const proceduralQuill = (
+    <>
       <mesh
         geometry={geometries.vane}
         material={materials.vaneMat}
@@ -208,6 +255,39 @@ export function QuillPen3D({
         position={[0, -1.045, 0]}
         rotation={[Math.PI, 0, 0]}
         scale={[0.32, 0.25, 0.32]}
+      />
+    </>
+  );
+
+  return (
+    <group
+      ref={groupRef}
+      visible={visible}
+      position={[1.44, 0.72, -0.26]}
+      rotation={[0.08, -0.14, -0.44]}
+      onClick={handleClick}
+      onPointerOver={(event) => {
+        event.stopPropagation();
+        if (!visible) return;
+        setHovered(true);
+        document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={(event) => {
+        event.stopPropagation();
+        setHovered(false);
+        document.body.style.cursor = 'auto';
+      }}
+    >
+      <GlbErrorBoundary fallback={proceduralQuill}>
+        <Suspense fallback={proceduralQuill}>
+          <QuillPenGlb />
+        </Suspense>
+      </GlbErrorBoundary>
+      <mesh
+        name="quill-hit-collider"
+        geometry={geometries.hitCollider}
+        material={materials.hitColliderMat}
+        position={[0.04, 0.8, 0.02]}
       />
     </group>
   );

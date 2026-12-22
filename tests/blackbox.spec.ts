@@ -2679,4 +2679,90 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
     ).toEqual([]);
     assertNoRuntimeErrors(errors);
   });
+
+  test('TC-36: Blender Wishlist Book .glb Integrity & Public Lazy-Isolation', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+
+    const bookKitRes = await page.request.get('/models/wishlist-book-kit.glb');
+    expect(bookKitRes.status()).toBe(200);
+    const bookKitBuf = await bookKitRes.body();
+    expect(bookKitBuf.length).toBeGreaterThan(1024);
+    expect(bookKitBuf.length).toBeLessThan(650_000);
+    expect(bookKitBuf.subarray(0, 4).toString('ascii')).toBe('glTF');
+
+    const errors = attachErrorCollectors(page);
+    const wishlistBookKitRequests: string[] = [];
+    const externalDracoRequests: string[] = [];
+    const fallbackWarnings: string[] = [];
+    const webglWarnings: string[] = [];
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        (msg.type() === 'warning' || msg.type() === 'error') &&
+        /THREE\.WebGLProgram|Shader Error|WebGL:\s*INVALID_|GL_INVALID_/i.test(
+          text
+        )
+      ) {
+        webglWarnings.push(`[${msg.type()}] ${text}`);
+      }
+      if (msg.type() === 'warning' && text.includes('[GlbErrorBoundary]')) {
+        fallbackWarnings.push(text);
+      }
+    });
+
+    page.on('request', (req) => {
+      const url = req.url();
+      if (url.includes('/models/wishlist-book-kit.glb')) {
+        wishlistBookKitRequests.push(url);
+      }
+      if (/gstatic\.com\/draco/i.test(url)) {
+        externalDracoRequests.push(url);
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+    await getCanvasBox(page);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (window as unknown as { __lostCount36?: number }).__lostCount36 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (window as unknown as { __lostCount36?: number }).__lostCount36 =
+          ((window as unknown as { __lostCount36?: number }).__lostCount36 ??
+            0) + 1;
+      });
+    });
+
+    await scrollExteriorToHub(page);
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await page.waitForTimeout(800);
+
+    expect(
+      wishlistBookKitRequests,
+      `Public visitor unexpectedly downloaded wishlist-book-kit.glb: ${wishlistBookKitRequests.join(' | ')}`
+    ).toEqual([]);
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount36?: number }).__lostCount36 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+
+    expect(
+      fallbackWarnings,
+      `Unexpected GLB ErrorBoundary fallback: ${fallbackWarnings.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      externalDracoRequests,
+      `Unexpected external Draco CDN requests: ${externalDracoRequests.join(' | ')}`
+    ).toEqual([]);
+    expect(
+      webglWarnings,
+      `Unexpected WebGL shader warning/error: ${webglWarnings.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
 });
