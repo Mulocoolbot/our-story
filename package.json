@@ -13,7 +13,8 @@
     "build:gallery-kit": "node scripts/blender/run-pipeline.mjs --only=gallery-kit",
     "build:book-kit": "node scripts/blender/run-pipeline.mjs --only=book-kit",
     "db:push": "drizzle-kit push",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:clear-content": "node scripts/clear-dummy-data.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

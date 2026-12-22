@@ -15,6 +15,7 @@ import {
   sampleTransitionCameraPose,
   shortestAngleDelta,
 } from '@/lib/cameraPath';
+import { audioManager } from '@/lib/audioManager';
 import { getComputedRoomById } from '@/lib/roomLayout';
 import { resolveCameraCollision } from '@/lib/spatialCollision';
 import { useMuseumStore } from '@/store/useMuseumStore';
@@ -334,7 +335,24 @@ export function CameraRig() {
       event.preventDefault();
     };
 
+    const initialMode = useMuseumStore.getState().navigationMode;
+    if (
+      initialMode === 'exterior' ||
+      initialMode === 'hub' ||
+      initialMode === 'room'
+    ) {
+      audioManager.setAcousticZone(initialMode);
+    }
+
     const unsubscribeStore = useMuseumStore.subscribe((state, prevState) => {
+      if (
+        state.navigationMode !== prevState.navigationMode &&
+        (state.navigationMode === 'exterior' ||
+          state.navigationMode === 'hub' ||
+          state.navigationMode === 'room')
+      ) {
+        audioManager.setAcousticZone(state.navigationMode);
+      }
       if (
         state.navigationMode === 'transitioning' &&
         prevState.navigationMode !== 'transitioning'

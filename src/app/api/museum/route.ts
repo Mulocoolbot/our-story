@@ -25,8 +25,15 @@ export async function GET() {
   await connection();
 
   if (!isDatabaseConfigured()) {
+    if (process.env.OUR_STORY_E2E_FIXTURE === '1') {
+      return NextResponse.json(
+        { source: 'e2e-fixture', rooms: ROOMS_CONFIG },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+
     return NextResponse.json(
-      { source: 'sandbox', rooms: ROOMS_CONFIG },
+      { source: 'empty', rooms: [] },
       { status: 200, headers: NO_STORE_HEADERS }
     );
   }
@@ -41,7 +48,7 @@ export async function GET() {
 
     if (roomRows.length === 0) {
       return NextResponse.json(
-        { source: 'sandbox', rooms: ROOMS_CONFIG },
+        { source: 'database', rooms: [] },
         { status: 200, headers: NO_STORE_HEADERS }
       );
     }

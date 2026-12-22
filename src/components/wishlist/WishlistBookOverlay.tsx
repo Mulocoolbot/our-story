@@ -59,7 +59,7 @@ function WishlistBookStage() {
   }, []);
 
   const handleFlipSound = useCallback(() => {
-    audioManager.playArtifactClick();
+    audioManager.playArchitecturalClickFoley();
   }, []);
 
   const openEntryFocus = useCallback((hitbox: ProjectedRowHitbox) => {

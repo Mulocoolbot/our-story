@@ -36,6 +36,7 @@ import {
   type BookLeafRenderItem,
 } from '@/components/wishlist/BookMesh3D';
 import { QuillPen3D } from '@/components/wishlist/QuillPen3D';
+import { audioManager } from '@/lib/audioManager';
 import { isSoftwareWebGLRenderer } from '@/lib/pbrTextureRegistry';
 
 export interface ProjectedRowHitbox {
@@ -329,6 +330,7 @@ function BookStageContent({
   const isBookOpenRef = useRef(false);
   const [settledLeafIndex, setSettledLeafIndex] = useState<number | null>(0);
   const settledLeafRef = useRef<number | null>(0);
+  const lastCommittedLeafRef = useRef<number>(0);
   const lastHitboxesRef = useRef<ProjectedRowHitbox[]>([]);
 
   const openTimerRef = useRef(0);
@@ -388,6 +390,10 @@ function BookStageContent({
     motion.totalLeaves = totalLeaves;
     motion.progress = THREE.MathUtils.clamp(motion.progress, 0, totalLeaves);
     motion.target = THREE.MathUtils.clamp(motion.target, 0, totalLeaves);
+    lastCommittedLeafRef.current = Math.min(
+      lastCommittedLeafRef.current,
+      totalLeaves
+    );
     bookTurnProgressRef.current = motion.progress;
   }, [totalLeaves, motionRef, bookTurnProgressRef]);
 
@@ -423,9 +429,8 @@ function BookStageContent({
       if (nextTarget === baseTarget) return;
 
       motion.target = nextTarget;
-      onFlipSound();
     },
-    [isClosing, focusMode, totalLeaves, motionRef, onFlipSound]
+    [isClosing, focusMode, totalLeaves, motionRef]
   );
 
   useEffect(() => {
@@ -476,13 +481,18 @@ function BookStageContent({
       }
 
       const nearestLeaf = Math.round(motion.progress);
-      const nextSettled =
+      const isLeafSettled =
         !motion.isDragging &&
         !isClosing &&
-        focusMode === null &&
-        Math.abs(motion.progress - nearestLeaf) <= 0.12
-          ? nearestLeaf
-          : null;
+        Math.abs(motion.progress - nearestLeaf) <= 0.12;
+
+      if (isLeafSettled && nearestLeaf !== lastCommittedLeafRef.current) {
+        lastCommittedLeafRef.current = nearestLeaf;
+        audioManager.playPaperFlipFoley();
+      }
+
+      const nextSettled =
+        isLeafSettled && focusMode === null ? nearestLeaf : null;
       if (nextSettled !== settledLeafRef.current) {
         settledLeafRef.current = nextSettled;
         setSettledLeafIndex(nextSettled);
@@ -730,7 +740,6 @@ function BookStageContent({
       if (settled === 0 && leafIndex === 0 && face === 'front') {
         motion.hasUserInteracted = true;
         motion.target = 1;
-        onFlipSound();
       } else if (
         settled === totalLeaves &&
         leafIndex === totalLeaves - 1 &&
@@ -738,10 +747,9 @@ function BookStageContent({
       ) {
         motion.hasUserInteracted = true;
         motion.target = totalLeaves - 1;
-        onFlipSound();
       }
     },
-    [motionRef, isClosing, focusMode, totalLeaves, onFlipSound]
+    [motionRef, isClosing, focusMode, totalLeaves]
   );
 
   const handleCoverHover = useCallback(
@@ -804,7 +812,7 @@ function BookStageContent({
 }
 
 export function Book3DScene(props: Book3DSceneProps) {
-  const { focusMode, isClosing, onFlipSound, children } = props;
+  const { focusMode, isClosing, children } = props;
   const [fonts, setFonts] = useState<BookFontSet>(() => resolveBookFonts());
   const [isSoftwareRenderer] = useState<boolean>(() =>
     isSoftwareWebGLRenderer()
@@ -957,10 +965,6 @@ export function Book3DScene(props: Book3DSceneProps) {
         5.0
       );
 
-      if (snapTarget !== Math.round(session.startProgress)) {
-        onFlipSound();
-      }
-
       if (clearDidDragTimerRef.current !== null) {
         window.clearTimeout(clearDidDragTimerRef.current);
       }
@@ -985,7 +989,7 @@ export function Book3DScene(props: Book3DSceneProps) {
       window.removeEventListener('pointerup', handleWindowPointerEnd);
       window.removeEventListener('pointercancel', handleWindowPointerEnd);
     };
-  }, [onFlipSound]);
+  }, []);
 
   const handleContainerPointerDown = (
     event: ReactPointerEvent<HTMLDivElement>

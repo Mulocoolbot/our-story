@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { Text, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { ExhibitItem } from '@/data/rooms.config';
+import { audioManager } from '@/lib/audioManager';
 import {
   DRACO_DECODER_PATH,
   GALLERY_KIT_GLB,
@@ -472,6 +473,7 @@ export function ExhibitFrame({
       onClick={(e) => {
         if (!isZoneActive) return;
         e.stopPropagation();
+        audioManager.playArchitecturalClickFoley();
         onSelect(exhibit.id);
       }}
       onPointerOver={(e) => {

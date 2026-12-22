@@ -423,7 +423,6 @@ export function DynamicGalleryWing({
   );
 
   const handleSelectExhibit = (exhibitId: string) => {
-    audioManager.playArtifactClick();
     setInspectedExhibitId(exhibitId);
   };
 

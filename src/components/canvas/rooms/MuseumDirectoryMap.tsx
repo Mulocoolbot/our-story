@@ -42,6 +42,10 @@ export function MuseumDirectoryMap({
   const isZoneActive = useZoneActive();
   const storeRooms = useMuseumStore((state) => state.rooms);
   const storeLayout = useMuseumStore((state) => state.layout);
+  const isMuseumDataLoaded = useMuseumStore(
+    (state) => state.isMuseumDataLoaded
+  );
+  const curator = useMuseumStore((state) => state.curator);
   const rooms = propRooms ?? storeRooms;
   const enterRoom = useMuseumStore((state) => state.enterRoom);
   const setHasInteractedAudio = useMuseumStore(
@@ -150,7 +154,7 @@ export function MuseumDirectoryMap({
       }
     }
 
-    audioManager.playArtifactClick();
+    audioManager.playArchitecturalClickFoley();
     setHasInteractedAudio(true);
     enterRoom(roomId);
   };
@@ -339,7 +343,62 @@ export function MuseumDirectoryMap({
         </mesh>
       </group>
 
-      {/* Dynamic Interactive Room List */}
+      {/* Dynamic Interactive Room List / Empty Museum State */}
+      {isMuseumDataLoaded && rooms.length === 0 ? (
+        <group name="directory-empty-state">
+          <mesh
+            raycast={NOOP_RAYCAST}
+            position={[0, 1.6, 0.028]}
+            material={materials.mutedBrass}
+          >
+            <boxGeometry args={[0.42, 0.008, 0.006]} />
+          </mesh>
+          <Text
+            raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, curator !== null ? 1.47 : 1.45, 0.032]}
+            fontSize={0.082}
+            color="#F4F2EE"
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.18}
+          >
+            CURATION IN PROGRESS
+          </Text>
+          <Text
+            raycast={NOOP_RAYCAST}
+            sdfGlyphSize={64}
+            font="/fonts/jetbrains-mono-latin-400.woff"
+            position={[0, curator !== null ? 1.33 : 1.3, 0.032]}
+            fontSize={0.048}
+            color="#A68A64"
+            anchorX="center"
+            anchorY="middle"
+            letterSpacing={0.16}
+          >
+            NO EXHIBITION WINGS OPEN YET
+          </Text>
+          {curator !== null ? (
+            <Text
+              raycast={NOOP_RAYCAST}
+              sdfGlyphSize={64}
+              font="/fonts/jetbrains-mono-latin-400.woff"
+              position={[0, 1.15, 0.032]}
+              fontSize={0.038}
+              color="#C8A97E"
+              anchorX="center"
+              anchorY="middle"
+              letterSpacing={0.14}
+              maxWidth={2.05}
+              textAlign="center"
+            >
+              OPEN CURATOR STUDIO TO CREATE YOUR FIRST WING
+            </Text>
+          ) : null}
+        </group>
+      ) : null}
+
       {rooms.map((room, idx) => {
         const isHovered = hoveredRoomId === room.id;
         const rowCenterY = rowsTopY - rowHeight / 2 - idx * rowStep;

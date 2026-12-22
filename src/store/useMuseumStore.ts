@@ -1,12 +1,12 @@
 import { create } from 'zustand';
-import { ROOMS_CONFIG, type RoomConfig } from '@/data/rooms.config';
+import { type RoomConfig } from '@/data/rooms.config';
 import type {
   WishlistCategory,
   WishlistItem,
   WishlistStatus,
 } from '@/data/wishlist.config';
 import {
-  MUSEUM_LAYOUT,
+  EMPTY_MUSEUM_LAYOUT,
   type MuseumLayout,
   computeMuseumLayout,
   getComputedExhibitById,
@@ -15,7 +15,7 @@ import {
 } from '@/lib/roomLayout';
 
 export type NavigationMode = 'exterior' | 'hub' | 'transitioning' | 'room';
-export type MuseumDataSource = 'sandbox' | 'database';
+export type MuseumDataSource = 'database' | 'e2e-fixture' | 'empty';
 
 export interface CuratorProfile {
   id: string;
@@ -50,6 +50,7 @@ export interface MuseumState {
   rooms: RoomConfig[];
   layout: MuseumLayout;
   dataSource: MuseumDataSource;
+  isMuseumDataLoaded: boolean;
   curator: CuratorProfile | null;
   isSidebarOpen: boolean;
   isWishlistBookOpen: boolean;
@@ -239,9 +240,10 @@ function computeRoomScrollPatch(
 }
 
 export const useMuseumStore = create<MuseumState>((set, get) => ({
-  rooms: ROOMS_CONFIG,
-  layout: MUSEUM_LAYOUT,
-  dataSource: 'sandbox',
+  rooms: [],
+  layout: EMPTY_MUSEUM_LAYOUT,
+  dataSource: 'empty',
+  isMuseumDataLoaded: false,
   curator: null,
   isSidebarOpen: false,
   isWishlistBookOpen: false,
@@ -291,22 +293,19 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
   hydrateMuseumData: async () => {
     try {
       const response = await fetch('/api/museum', { cache: 'no-store' });
-      if (!response.ok) return;
-
-      const data = (await response.json()) as MuseumApiResponse;
-      if (
-        (data.source !== 'sandbox' && data.source !== 'database') ||
-        !Array.isArray(data.rooms)
-      ) {
+      if (!response.ok) {
+        set({ isMuseumDataLoaded: true });
         return;
       }
 
-      const current = get();
+      const data = (await response.json()) as MuseumApiResponse;
       if (
-        data.source === 'sandbox' &&
-        current.dataSource === 'sandbox' &&
-        current.rooms === ROOMS_CONFIG
+        (data.source !== 'database' &&
+          data.source !== 'e2e-fixture' &&
+          data.source !== 'empty') ||
+        !Array.isArray(data.rooms)
       ) {
+        set({ isMuseumDataLoaded: true });
         return;
       }
 
@@ -328,6 +327,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
           rooms: nextRooms,
           layout: nextLayout,
           dataSource: data.source as MuseumDataSource,
+          isMuseumDataLoaded: true,
         };
 
         if (!inspectedValid) {
@@ -357,7 +357,7 @@ export const useMuseumStore = create<MuseumState>((set, get) => ({
         return patch;
       });
     } catch {
-      // Retain existing sandbox or loaded state if request fails.
+      set({ isMuseumDataLoaded: true });
     }
   },
 

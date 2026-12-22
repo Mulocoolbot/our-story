@@ -284,7 +284,7 @@ export function CuratorExhibitsTab() {
     );
   }
 
-  const isSandbox = dataSource === 'sandbox';
+  const isFixture = dataSource === 'e2e-fixture';
   const exhibits = currentRoom?.exhibits ?? [];
 
   return (
@@ -310,9 +310,9 @@ export function CuratorExhibitsTab() {
         </select>
       </div>
 
-      {isSandbox ? (
+      {isFixture ? (
         <p className="border-l-2 border-[#A68A64] bg-[#1A1816] px-3 py-2 font-sans text-xs leading-relaxed text-[#F4F2EE]/75">
-          Template wings are active. Create a database room in the Rooms tab
+          E2E fixture wings are active. Create a database room in the Rooms tab
           first to persist new exhibits.
         </p>
       ) : null}
@@ -342,7 +342,7 @@ export function CuratorExhibitsTab() {
             id="exhibit-file"
             type="file"
             accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
-            disabled={isUploading || isSaving || isSandbox}
+            disabled={isUploading || isSaving || isFixture}
             onChange={(e) => void handleFileChange(e)}
             className="mt-1.5 block min-h-[44px] w-full cursor-pointer border border-[#F4F2EE]/18 bg-[#191715] px-3 py-2.5 font-mono text-[11px] text-[#F4F2EE]/80 file:mr-3 file:border-0 file:bg-[#A68A64]/20 file:px-2.5 file:py-1 file:font-mono file:text-[10px] file:uppercase file:tracking-[0.14em] file:text-[#A68A64] disabled:cursor-not-allowed disabled:opacity-50"
           />
@@ -394,7 +394,7 @@ export function CuratorExhibitsTab() {
               id="exhibit-code"
               type="text"
               required
-              disabled={isSaving || isSandbox}
+              disabled={isSaving || isFixture}
               value={form.code}
               onChange={(e) => setForm({ ...form, code: e.target.value })}
               placeholder="W1-01"
@@ -407,7 +407,7 @@ export function CuratorExhibitsTab() {
             </label>
             <select
               id="exhibit-aspect"
-              disabled={isSaving || isSandbox}
+              disabled={isSaving || isFixture}
               value={form.aspectRatio}
               onChange={(e) =>
                 setForm({
@@ -434,7 +434,7 @@ export function CuratorExhibitsTab() {
             id="exhibit-title"
             type="text"
             required
-            disabled={isSaving || isSandbox}
+            disabled={isSaving || isFixture}
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
             placeholder="MORNING IN ARASHIYAMA"
@@ -450,7 +450,7 @@ export function CuratorExhibitsTab() {
             <input
               id="exhibit-date"
               type="text"
-              disabled={isSaving || isSandbox}
+              disabled={isSaving || isFixture}
               value={form.dateLabel}
               onChange={(e) => setForm({ ...form, dateLabel: e.target.value })}
               placeholder="14 NOV 2026"
@@ -464,7 +464,7 @@ export function CuratorExhibitsTab() {
             <input
               id="exhibit-location"
               type="text"
-              disabled={isSaving || isSandbox}
+              disabled={isSaving || isFixture}
               value={form.locationLabel}
               onChange={(e) =>
                 setForm({ ...form, locationLabel: e.target.value })
@@ -482,7 +482,7 @@ export function CuratorExhibitsTab() {
           <textarea
             id="exhibit-caption"
             rows={3}
-            disabled={isSaving || isSandbox}
+            disabled={isSaving || isFixture}
             value={form.caption}
             onChange={(e) => setForm({ ...form, caption: e.target.value })}
             placeholder="Short curatorial memory note..."
@@ -501,7 +501,7 @@ export function CuratorExhibitsTab() {
 
         <button
           type="submit"
-          disabled={isSaving || isUploading || isSandbox}
+          disabled={isSaving || isUploading || isFixture}
           className="min-h-[44px] w-full border border-[#A68A64] bg-[#A68A64] px-4 py-2.5 font-mono text-xs font-medium uppercase tracking-[0.2em] text-[#11100F] transition-all duration-150 hover:bg-[#b59973] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A68A64]"
         >
           {isSaving
@@ -532,7 +532,7 @@ export function CuratorExhibitsTab() {
             {exhibits.map((exhibit) => {
               const isConfirming = confirmDeleteId === exhibit.id;
               const isDeleting = deletingId === exhibit.id;
-              const disabledRow = isSandbox || isDeleting;
+              const disabledRow = isFixture || isDeleting;
 
               return (
                 <li

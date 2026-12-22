@@ -1034,6 +1034,7 @@ export function computeMuseumLayout(
   };
 }
 
+export const EMPTY_MUSEUM_LAYOUT: MuseumLayout = computeMuseumLayout([]);
 export const MUSEUM_LAYOUT: MuseumLayout = computeMuseumLayout(ROOMS_CONFIG);
 
 export function getComputedRoomById(

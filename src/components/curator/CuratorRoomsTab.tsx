@@ -149,13 +149,13 @@ export function CuratorRoomsTab() {
     }
   }
 
-  const isSandbox = dataSource === 'sandbox';
+  const isFixture = dataSource === 'e2e-fixture';
 
   return (
     <div className="space-y-8">
-      {isSandbox ? (
+      {isFixture ? (
         <p className="border-l-2 border-[#A68A64] bg-[#1A1816] px-3 py-2 font-sans text-xs leading-relaxed text-[#F4F2EE]/75">
-          Previewing template wings. Saving a new room initializes your live
+          Previewing E2E fixture wings. Saving a new room initializes your live
           exhibition archive.
         </p>
       ) : null}
@@ -298,7 +298,7 @@ export function CuratorRoomsTab() {
             {rooms.map((room) => {
               const isConfirming = confirmDeleteId === room.id;
               const isDeleting = deletingId === room.id;
-              const disabledRow = isSandbox || isDeleting;
+              const disabledRow = isFixture || isDeleting;
 
               return (
                 <li

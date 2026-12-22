@@ -915,7 +915,7 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       }>;
     };
 
-    expect(['sandbox', 'database']).toContain(museumJson.source);
+    expect(['e2e-fixture', 'database']).toContain(museumJson.source);
     expect(Array.isArray(museumJson.rooms)).toBe(true);
     expect(museumJson.rooms!.length).toBeGreaterThanOrEqual(2);
     for (const room of museumJson.rooms!) {
@@ -2763,6 +2763,187 @@ test.describe('Our Story — Sprint 2 Black-Box Suite', () => {
       webglWarnings,
       `Unexpected WebGL shader warning/error: ${webglWarnings.join(' | ')}`
     ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-37: Editorial Preloader 00% -> 100% & Spatial Audio Transition Stability', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = attachErrorCollectors(page);
+    const webAudioErrors: string[] = [];
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        /AudioContext|BiquadFilter|InvalidStateError|NotAllowedError.*audio|Web Audio/i.test(
+          text
+        ) &&
+        msg.type() === 'error'
+      ) {
+        webAudioErrors.push(text);
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+
+    const preloader = page.locator('[data-preloader-state]');
+    await expect
+      .poll(
+        async () => {
+          const count = await preloader.count();
+          if (count === 0) return 'unmounted';
+          return (await preloader.first().getAttribute('data-preloader-state')) ?? '';
+        },
+        { timeout: 15_000, intervals: [100] }
+      )
+      .toMatch(/^(done|unmounted)$/);
+
+    await expect(
+      page.locator('[data-preloader-state="loading"]')
+    ).toHaveCount(0);
+
+    const box = await getCanvasBox(page);
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.height).toBeGreaterThan(0);
+
+    await page.locator('canvas').evaluate((canvas) => {
+      (window as unknown as { __lostCount37?: number }).__lostCount37 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (window as unknown as { __lostCount37?: number }).__lostCount37 =
+          ((window as unknown as { __lostCount37?: number }).__lostCount37 ??
+            0) + 1;
+      });
+    });
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'exterior');
+
+    // First gesture unlocks Web Audio / Howler without being blocked by preloader
+    await scrollCanvasWheel(page, 120, 2, 100);
+
+    const audioBtn = page.getByRole('button', { name: /audio galeri/i });
+    await expect(audioBtn).toBeVisible();
+    await expect(audioBtn).toContainText('SOUND ON');
+    await expect(audioBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await audioBtn.click();
+    await expect(audioBtn).toContainText('SOUND OFF');
+    await expect(audioBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await audioBtn.click();
+    await expect(audioBtn).toContainText('SOUND ON');
+    await expect(audioBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Zone transitions: Exterior -> Hub -> Wing A -> Return to Hub
+    await scrollExteriorToHub(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+
+    await enterWingFromHub(page, 'wing-a-sample');
+    await expect(hud).toHaveAttribute('data-nav-mode', 'room');
+    await expect(hud).toHaveAttribute('data-active-room', 'wing-a-sample');
+
+    await page.getByRole('button', { name: /RETURN TO HUB/i }).click();
+    await expect
+      .poll(async () => hud.getAttribute('data-nav-mode'), {
+        timeout: 35_000,
+      })
+      .toBe('hub');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+
+    // Confirm audio toggle remains responsive after full acoustic zone cycle
+    await audioBtn.click();
+    await expect(audioBtn).toContainText('SOUND OFF');
+    await expect(audioBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await audioBtn.click();
+    await expect(audioBtn).toContainText('SOUND ON');
+    await expect(audioBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount37?: number }).__lostCount37 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
+    expect(
+      webAudioErrors,
+      `Unexpected Web Audio error: ${webAudioErrors.join(' | ')}`
+    ).toEqual([]);
+    assertNoRuntimeErrors(errors);
+  });
+
+  test('TC-38: Zero-Dummy Production Readiness & Empty-State Safety Audit', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+
+    // 1. Verify E2E mode serves explicit e2e-fixture source (never legacy sandbox)
+    const museumRes = await page.request.get('/api/museum');
+    expect(museumRes.status()).toBe(200);
+    const museumJson = (await museumRes.json()) as {
+      source?: string;
+      rooms?: unknown[];
+    };
+    expect(museumJson.source).toBe('e2e-fixture');
+    expect(museumJson.source).not.toBe('sandbox');
+    expect(Array.isArray(museumJson.rooms)).toBe(true);
+    expect(museumJson.rooms!.length).toBeGreaterThanOrEqual(2);
+
+    // 2. Intercept /api/museum to simulate an empty production Neon database
+    const errors = attachErrorCollectors(page);
+    await page.route('**/api/museum', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ source: 'database', rooms: [] }),
+      });
+    });
+
+    await page.goto('/', { waitUntil: 'load' });
+
+    const preloader = page.locator('[data-preloader-state]');
+    await expect
+      .poll(
+        async () => {
+          const count = await preloader.count();
+          if (count === 0) return 'unmounted';
+          return (await preloader.first().getAttribute('data-preloader-state')) ?? '';
+        },
+        { timeout: 15_000, intervals: [100] }
+      )
+      .toMatch(/^(done|unmounted)$/);
+
+    await getCanvasBox(page);
+    await page.locator('canvas').evaluate((canvas) => {
+      (window as unknown as { __lostCount38?: number }).__lostCount38 = 0;
+      canvas.addEventListener('webglcontextlost', () => {
+        (window as unknown as { __lostCount38?: number }).__lostCount38 =
+          ((window as unknown as { __lostCount38?: number }).__lostCount38 ??
+            0) + 1;
+      });
+    });
+
+    const hud = getHud(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'exterior');
+
+    // Scroll Exterior -> Empty Lobby Hub and verify zero clipping/errors
+    await scrollExteriorToHub(page);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-zone', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+    await expect(hud).toHaveAttribute('data-active-room', '');
+
+    await dragLookAround(page, 120, 30, 10);
+    await page.waitForTimeout(400);
+    await expect(hud).toHaveAttribute('data-nav-mode', 'hub');
+    await expect(hud).toHaveAttribute('data-camera-clipped', 'false');
+
+    const lostCount = await page.evaluate(
+      () => (window as unknown as { __lostCount38?: number }).__lostCount38 ?? 0
+    );
+    expect(lostCount).toBe(0);
+    await expect(page.getByText('WebGL Context Interrupted')).toHaveCount(0);
     assertNoRuntimeErrors(errors);
   });
 });

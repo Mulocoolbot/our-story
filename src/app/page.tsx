@@ -6,6 +6,7 @@ import { CuratorSidebar } from '@/components/curator/CuratorSidebar';
 import { InspectDrawer } from '@/components/hud/InspectDrawer';
 import { LandscapeLockGuard } from '@/components/hud/LandscapeLockGuard';
 import { MuseumHUD } from '@/components/hud/MuseumHUD';
+import { MuseumPreloader } from '@/components/hud/MuseumPreloader';
 import { audioManager } from '@/lib/audioManager';
 import { useMuseumStore } from '@/store/useMuseumStore';
 
@@ -64,6 +65,7 @@ export default function HomePage() {
       <MuseumHUD />
       <InspectDrawer />
       <CuratorSidebar />
+      <MuseumPreloader />
       <LandscapeLockGuard />
     </main>
   );
